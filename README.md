@@ -1,0 +1,46 @@
+# RESRA — Reignwood Emergency & Safety Reporting System
+
+Production-oriented incident reporting app on Cloudflare Workers, D1 and R2.
+
+## Production URLs
+
+- Public incident report: https://resrs.mywebapp.website/
+- Staff dashboard: https://resrs.mywebapp.website/dashboard
+
+## Cloudflare resources
+
+- Worker: `resrs`
+- D1 database: `resrs` (binding: `DB`)
+- R2 bucket: `resrs-uploads` (binding: `UPLOADS`)
+
+## Deploy
+
+```bash
+npm install
+npm run check
+npx wrangler d1 migrations apply resrs --remote
+npm run deploy
+```
+
+The production Worker expects two secrets (already provisioned for the production service):
+- `ADMIN_PASSWORD_HASH`: PBKDF2-SHA-256 encoded hash.
+- `SESSION_SECRET`: high-entropy signing secret.
+
+For a new environment, create the secrets with `npx wrangler secret put ADMIN_PASSWORD_HASH` and `npx wrangler secret put SESSION_SECRET`.
+
+## Security
+
+- Password verification is server-side using PBKDF2-SHA-256; plaintext credentials are not embedded in the public page.
+- Signed staff cookies are HttpOnly, Secure and SameSite=Strict.
+- Login attempts are rate-limited.
+- Public report input is validated server-side.
+- Photos are stored in a private R2 bucket and only delivered to authenticated staff.
+- Staff-only data (items 16–19) is stored separately from public report fields.
+
+## Form and print
+
+The public form follows FM-SHE-FO-13 items 1–15. Items 16–19 are editable only from the staff dashboard. Staff can print a two-page A4 report containing the incident data and staff investigation details.
+
+## Tests
+
+`npm run check` validates Worker syntax. `npm test` executes the isolated Worker smoke tests. The browser print check in `tests/browser-print.py` uses Chromium/Playwright available in the development environment.
