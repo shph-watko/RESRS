@@ -1,0 +1,642 @@
+const APP_NAME = "RESRA";
+const COOKIE_NAME = "RESRS_SESSION";
+const REMEMBER_SECONDS = 60 * 60 * 24 * 30;
+const SESSION_SECONDS = 60 * 60 * 8;
+const LOGIN_WINDOW_SECONDS = 15 * 60;
+const MAX_LOGIN_ATTEMPTS = 5;
+const MAX_PHOTOS = 3;
+const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+const SECURITY_HEADERS = {
+  "X-Content-Type-Options": "nosniff",
+  "X-Frame-Options": "DENY",
+  "Referrer-Policy": "strict-origin-when-cross-origin",
+  "Permissions-Policy": "camera=(), microphone=(), geolocation=()",
+  "Content-Security-Policy": "default-src 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://cdnjs.cloudflare.com https://fonts.googleapis.com; font-src 'self' data: https://cdnjs.cloudflare.com https://cdn.jsdelivr.net https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+};
+
+function responseJson(data, status = 200, extraHeaders = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      "Content-Type": "application/json; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...SECURITY_HEADERS,
+      ...extraHeaders
+    }
+  });
+}
+
+function responseHtml(body, status = 200) {
+  return new Response(body, {
+    status,
+    headers: {
+      "Content-Type": "text/html; charset=utf-8",
+      "Cache-Control": "no-store",
+      ...SECURITY_HEADERS
+    }
+  });
+}
+
+function errorMessage(error) {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function base64Url(bytes) {
+  let binary = "";
+  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
+  return btoa(binary).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+}
+
+function fromBase64Url(value) {
+  const normalized = value.replace(/-/g, "+").replace(/_/g, "/");
+  const binary = atob(normalized + "=".repeat((4 - normalized.length % 4) % 4));
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+async function hmac(value, secret) {
+  const key = await crypto.subtle.importKey(
+    "raw", encoder.encode(secret), { name: "HMAC", hash: "SHA-256" }, false, ["sign"]
+  );
+  return new Uint8Array(await crypto.subtle.sign("HMAC", key, encoder.encode(value)));
+}
+
+function constantTimeEqual(a, b) {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
+async function verifyPassword(password, encodedHash) {
+  try {
+    const parts = encodedHash.split("$");
+    if (parts.length !== 4 || parts[0] !== "pbkdf2") return false;
+    const iterations = Number(parts[1]);
+    if (!Number.isInteger(iterations) || iterations < 100000 || iterations > 1000000) return false;
+    const salt = fromBase64Url(parts[2]);
+    const expected = fromBase64Url(parts[3]);
+    const material = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
+    const bits = new Uint8Array(await crypto.subtle.deriveBits(
+      { name: "PBKDF2", salt, iterations, hash: "SHA-256" }, material, 256
+    ));
+    return constantTimeEqual(bits, expected);
+  } catch {
+    return false;
+  }
+}
+
+function parseCookies(header) {
+  const result = {};
+  for (const part of (header || "").split(";")) {
+    const index = part.indexOf("=");
+    if (index > 0) result[part.slice(0, index).trim()] = part.slice(index + 1).trim();
+  }
+  return result;
+}
+
+async function createSessionCookie(remember, env) {
+  const ttl = remember ? REMEMBER_SECONDS : SESSION_SECONDS;
+  const payload = {
+    role: "staff",
+    issuedAt: Date.now(),
+    expiresAt: Date.now() + ttl * 1000,
+    nonce: base64Url(crypto.getRandomValues(new Uint8Array(18)))
+  };
+  const encoded = base64Url(encoder.encode(JSON.stringify(payload)));
+  const signature = base64Url(await hmac(encoded, env.SESSION_SECRET));
+  return `${COOKIE_NAME}=${encoded}.${signature}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${ttl}`;
+}
+
+async function readSession(request, env) {
+  const token = parseCookies(request.headers.get("Cookie"))[COOKIE_NAME];
+  if (!token || !env.SESSION_SECRET) return null;
+  const [encoded, signature, extra] = token.split(".");
+  if (!encoded || !signature || extra) return null;
+  try {
+    const expected = await hmac(encoded, env.SESSION_SECRET);
+    if (!constantTimeEqual(expected, fromBase64Url(signature))) return null;
+    const payload = JSON.parse(decoder.decode(fromBase64Url(encoded)));
+    if (payload.role !== "staff" || !Number.isFinite(payload.expiresAt) || payload.expiresAt <= Date.now()) return null;
+    return payload;
+  } catch {
+    return null;
+  }
+}
+
+function sameOrigin(request) {
+  const origin = request.headers.get("Origin");
+  if (!origin) return false;
+  try { return new URL(origin).origin === new URL(request.url).origin; }
+  catch { return false; }
+}
+
+function cleanString(value, max = 500) {
+  if (value === null || value === undefined) return "";
+  return String(value).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, "").trim().slice(0, max);
+}
+
+function isDate(value) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00.000Z`);
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+function isTime(value) { return /^([01]\d|2[0-3]):[0-5]\d$/.test(value); }
+
+function normalizePublicPayload(input) {
+  const classifications = ["injury", "property", "nearmiss"];
+  const injuryTypes = ["Slip/Fall", "Bump/Hit", "High level falling", "Cut/Tear", "Object into eyes", "Struck by falling object", "Caught between", "Others"];
+  const causeTypes = [
+    "Failure to communicate / misunderstanding",
+    "Inadequate warning sign or safety device",
+    "Failure to follow rules or established procedures",
+    "Improper manual handling",
+    "Failure to properly use personal protective equipment",
+    "Poor housekeeping",
+    "Failure to properly use tools or equipments",
+    "Inadequate or improper guards",
+    "Lack of skill",
+    "A narrow working area",
+    "Others"
+  ];
+  const classification = Array.isArray(input.classification) ? input.classification.filter(x => classifications.includes(x)) : [];
+  if (!classification.length) throw new Error("กรุณาเลือกประเภทเหตุการณ์อย่างน้อย 1 รายการ");
+  const companyType = ["main", "sub"].includes(input.companyType) ? input.companyType : "";
+  const payload = {
+    companyType,
+    companyName: cleanString(input.companyName, 180),
+    projectName: cleanString(input.projectName, 180),
+    location: cleanString(input.location, 240),
+    department: cleanString(input.department, 180),
+    incidentDate: cleanString(input.incidentDate, 10),
+    incidentTime: cleanString(input.incidentTime, 5),
+    classification,
+    injury: {
+      personName: cleanString(input.injury?.personName, 180),
+      gender: ["Male", "Female"].includes(input.injury?.gender) ? input.injury.gender : "",
+      age: cleanString(input.injury?.age, 3),
+      position: cleanString(input.injury?.position, 180),
+      workYears: cleanString(input.injury?.workYears, 3),
+      workMonths: cleanString(input.injury?.workMonths, 3),
+      lossDays: cleanString(input.injury?.lossDays, 5),
+      bodyPart: cleanString(input.injury?.bodyPart, 240),
+      injuryTypes: Array.isArray(input.injury?.injuryTypes) ? input.injury.injuryTypes.filter(x => injuryTypes.includes(x)) : [],
+      otherType: cleanString(input.injury?.otherType, 240),
+      source: cleanString(input.injury?.source, 1000),
+      firstAid: cleanString(input.injury?.firstAid, 1000)
+    },
+    property: {
+      type: cleanString(input.property?.type, 240),
+      description: cleanString(input.property?.description, 1200),
+      estimatedCost: cleanString(input.property?.estimatedCost, 80)
+    },
+    nearmiss: {
+      description: cleanString(input.nearmiss?.description, 1200),
+      estimatedCost: cleanString(input.nearmiss?.estimatedCost, 80)
+    },
+    description: cleanString(input.description, 5000),
+    immediateCorrectiveAction: cleanString(input.immediateCorrectiveAction, 3000),
+    reportedBy: cleanString(input.reportedBy, 180),
+    reportedDate: cleanString(input.reportedDate, 10),
+    supervisor: cleanString(input.supervisor, 180),
+    supervisorDate: cleanString(input.supervisorDate, 10),
+    investigationRequired: ["necessary", "not-necessary"].includes(input.investigationRequired) ? input.investigationRequired : "",
+    basicCauses: Array.isArray(input.basicCauses) ? input.basicCauses.filter(x => causeTypes.includes(x)) : [],
+    otherCause: cleanString(input.otherCause, 500)
+  };
+  if (!payload.companyType || !payload.companyName || !payload.projectName || !payload.location || !payload.department || !isDate(payload.incidentDate) || !isTime(payload.incidentTime) || !payload.reportedBy) {
+    throw new Error("กรุณากรอกข้อมูลที่จำเป็นให้ครบถ้วน");
+  }
+  if (!payload.description) throw new Error("กรุณาระบุรายละเอียดการเกิดเหตุ");
+  if (classification.includes("injury") && !payload.injury.personName) throw new Error("กรุณาระบุชื่อผู้ประสบอุบัติเหตุ");
+  if (classification.includes("property") && !payload.property.type) throw new Error("กรุณาระบุประเภททรัพย์สินที่เสียหาย");
+  if (classification.includes("nearmiss") && !payload.nearmiss.description) throw new Error("กรุณาระบุรายละเอียดเหตุการณ์เกือบเกิดอุบัติเหตุ");
+  if (payload.reportedDate && !isDate(payload.reportedDate)) throw new Error("รูปแบบวันที่ผู้รายงานไม่ถูกต้อง");
+  if (payload.supervisorDate && !isDate(payload.supervisorDate)) throw new Error("รูปแบบวันที่หัวหน้างานไม่ถูกต้อง");
+  return payload;
+}
+
+function parseReportRow(row, attachments = []) {
+  return {
+    id: row.id,
+    reportNo: row.report_no,
+    status: row.status,
+    payload: JSON.parse(row.payload || "{}"),
+    staff: JSON.parse(row.staff_data || "{}"),
+    attachments,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  };
+}
+
+async function handleLogin(request, env) {
+  if (!sameOrigin(request)) return responseJson({ error: "คำขอไม่ถูกต้อง" }, 403);
+  let body;
+  try { body = await request.json(); } catch { return responseJson({ error: "ข้อมูลเข้าสู่ระบบไม่ถูกต้อง" }, 400); }
+  if (!env.SESSION_SECRET || !env.ADMIN_PASSWORD_HASH) return responseJson({ error: "ระบบเข้าสู่ระบบยังไม่ได้ตั้งค่าความปลอดภัย" }, 503);
+  const password = cleanString(body.password, 100);
+  const remember = body.remember === true;
+  if (!password) return responseJson({ error: "กรุณากรอกรหัสเข้าใช้งาน" }, 400);
+  const ip = request.headers.get("CF-Connecting-IP") || "unknown";
+  const ipHash = base64Url(await hmac(ip, env.SESSION_SECRET));
+  await env.DB.prepare("DELETE FROM login_attempts WHERE window_start < ?").bind(Math.floor(Date.now() / 1000) - 3600).run();
+  const windowStart = Math.floor(Date.now() / (LOGIN_WINDOW_SECONDS * 1000)) * LOGIN_WINDOW_SECONDS;
+  const current = await env.DB.prepare(
+    "SELECT attempts FROM login_attempts WHERE ip_hash = ? AND window_start = ?"
+  ).bind(ipHash, windowStart).first();
+  if (current && current.attempts >= MAX_LOGIN_ATTEMPTS) {
+    return responseJson({ error: "มีการลองรหัสหลายครั้ง กรุณารอ 15 นาทีแล้วลองใหม่" }, 429, { "Retry-After": "900" });
+  }
+  const valid = await verifyPassword(password, env.ADMIN_PASSWORD_HASH || "");
+  if (!valid) {
+    await env.DB.prepare(
+      "INSERT INTO login_attempts (ip_hash, window_start, attempts) VALUES (?, ?, 1) ON CONFLICT(ip_hash, window_start) DO UPDATE SET attempts = attempts + 1"
+    ).bind(ipHash, windowStart).run();
+    return responseJson({ error: "รหัสเข้าใช้งานไม่ถูกต้อง" }, 401);
+  }
+  await env.DB.prepare("DELETE FROM login_attempts WHERE ip_hash = ?").bind(ipHash).run();
+  return responseJson({ success: true }, 200, { "Set-Cookie": await createSessionCookie(remember, env) });
+}
+
+async function handleCreateReport(request, env) {
+  if (!sameOrigin(request)) return responseJson({ error: "คำขอไม่ถูกต้อง" }, 403);
+  const length = Number(request.headers.get("Content-Length") || "0");
+  if (length > 18 * 1024 * 1024) return responseJson({ error: "ไฟล์แนบมีขนาดใหญ่เกินไป" }, 413);
+  let form;
+  try { form = await request.formData(); }
+  catch { return responseJson({ error: "ไม่สามารถอ่านข้อมูลแบบฟอร์มได้" }, 400); }
+  const payloadText = String(form.get("payload") || "{}");
+  if (payloadText.length > 24000) return responseJson({ error: "ข้อมูลรายงานมีขนาดใหญ่เกินไป" }, 413);
+  let input;
+  try { input = JSON.parse(payloadText); }
+  catch { return responseJson({ error: "ข้อมูลแบบฟอร์มไม่ถูกต้อง" }, 400); }
+  let payload;
+  try { payload = normalizePublicPayload(input); }
+  catch (error) { return responseJson({ error: errorMessage(error) }, 400); }
+
+  const files = form.getAll("photos").filter(file => file && typeof file.arrayBuffer === "function" && file.size > 0);
+  if (files.length > MAX_PHOTOS) return responseJson({ error: `แนบรูปภาพได้ไม่เกิน ${MAX_PHOTOS} รูป` }, 400);
+  const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+  let totalBytes = 0;
+  const fileBuffers = [];
+  for (const file of files) {
+    totalBytes += file.size;
+    if (!allowedTypes.has(file.type)) return responseJson({ error: "รองรับเฉพาะไฟล์ JPG, PNG และ WEBP" }, 400);
+    if (file.size > MAX_PHOTO_BYTES) return responseJson({ error: "รูปภาพแต่ละไฟล์ต้องมีขนาดไม่เกิน 5 MB" }, 400);
+    const buffer = await file.arrayBuffer();
+    const bytes = new Uint8Array(buffer);
+    const jpeg = file.type === "image/jpeg" && bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
+    const png = file.type === "image/png" && bytes.length >= 8 && [137,80,78,71,13,10,26,10].every((value, index) => bytes[index] === value);
+    const webp = file.type === "image/webp" && bytes.length >= 12 && String.fromCharCode(...bytes.slice(0,4)) === "RIFF" && String.fromCharCode(...bytes.slice(8,12)) === "WEBP";
+    if (!jpeg && !png && !webp) return responseJson({ error: "เนื้อหาไฟล์ไม่ตรงกับประเภทภาพที่รองรับ" }, 400);
+    fileBuffers.push(buffer);
+  }
+  if (totalBytes > 12 * 1024 * 1024) return responseJson({ error: "ขนาดรูปภาพรวมต้องไม่เกิน 12 MB" }, 400);
+
+  const id = crypto.randomUUID();
+  const now = new Date().toISOString();
+  const datePart = now.slice(0, 10).replace(/-/g, "");
+  const reportNo = `RESRA-${datePart}-${id.replace(/-/g, "").slice(0, 6).toUpperCase()}`;
+  const uploaded = [];
+  try {
+    for (let index = 0; index < files.length; index++) {
+      const file = files[index];
+      const extension = file.type === "image/jpeg" ? "jpg" : file.type === "image/png" ? "png" : "webp";
+      const objectKey = `reports/${id}/${crypto.randomUUID()}.${extension}`;
+      await env.UPLOADS.put(objectKey, fileBuffers[index], {
+        httpMetadata: { contentType: file.type, cacheControl: "private, no-store" },
+        customMetadata: { reportId: id }
+      });
+      uploaded.push({
+        id: crypto.randomUUID(),
+        reportId: id,
+        objectKey,
+        filename: cleanString(file.name, 160) || `photo.${extension}`,
+        contentType: file.type,
+        sizeBytes: file.size
+      });
+    }
+    const statements = [env.DB.prepare(
+      "INSERT INTO reports (id, report_no, status, payload, staff_data, created_at, updated_at) VALUES (?, ?, 'new', ?, '{}', ?, ?)"
+    ).bind(id, reportNo, JSON.stringify(payload), now, now)];
+    for (const item of uploaded) {
+      statements.push(env.DB.prepare(
+        "INSERT INTO report_attachments (id, report_id, object_key, filename, content_type, size_bytes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)"
+      ).bind(item.id, item.reportId, item.objectKey, item.filename, item.contentType, item.sizeBytes, now));
+    }
+    statements.push(env.DB.prepare(
+      "INSERT INTO report_audit (id, report_id, action, detail, created_at) VALUES (?, ?, 'created', '{}', ?)"
+    ).bind(crypto.randomUUID(), id, now));
+    await env.DB.batch(statements);
+    return responseJson({ success: true, reportNo, id }, 201);
+  } catch (error) {
+    await Promise.all(uploaded.map(item => env.UPLOADS.delete(item.objectKey).catch(() => {})));
+    console.error("Create report failed:", errorMessage(error));
+    return responseJson({ error: "บันทึกรายงานไม่สำเร็จ กรุณาลองใหม่อีกครั้ง" }, 500);
+  }
+}
+
+async function handleListReports(request, env) {
+  const url = new URL(request.url);
+  const status = url.searchParams.get("status") || "all";
+  const query = cleanString(url.searchParams.get("q"), 100);
+  const requestedLimit = Number(url.searchParams.get("limit") || 50);
+  const requestedOffset = Number(url.searchParams.get("offset") || 0);
+  const limit = Math.max(1, Math.min(100, Number.isFinite(requestedLimit) ? Math.floor(requestedLimit) : 50));
+  const offset = Math.max(0, Math.min(10000, Number.isFinite(requestedOffset) ? Math.floor(requestedOffset) : 0));
+  const clauses = [];
+  const params = [];
+  if (["new", "reviewing", "closed"].includes(status)) { clauses.push("status = ?"); params.push(status); }
+  if (query) {
+    clauses.push("(report_no LIKE ? OR json_extract(payload, '$.projectName') LIKE ? OR json_extract(payload, '$.companyName') LIKE ? OR json_extract(payload, '$.reportedBy') LIKE ?)");
+    const like = `%${query}%`;
+    params.push(like, like, like, like);
+  }
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  const rows = await env.DB.prepare(
+    `SELECT id, report_no, status, payload, staff_data, created_at, updated_at FROM reports ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`
+  ).bind(...params, limit, offset).all();
+  const count = await env.DB.prepare(`SELECT COUNT(*) AS total FROM reports ${where}`).bind(...params).first();
+  const summary = await env.DB.prepare(
+    "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS new_count, SUM(CASE WHEN status = 'reviewing' THEN 1 ELSE 0 END) AS reviewing_count, SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) AS closed_count FROM reports"
+  ).first();
+  return responseJson({
+    reports: (rows.results || []).map(row => parseReportRow(row)),
+    total: Number(count?.total || 0),
+    summary: {
+      total: Number(summary?.total || 0),
+      new: Number(summary?.new_count || 0),
+      reviewing: Number(summary?.reviewing_count || 0),
+      closed: Number(summary?.closed_count || 0)
+    }
+  });
+}
+
+async function handleGetReport(id, env) {
+  const row = await env.DB.prepare(
+    "SELECT id, report_no, status, payload, staff_data, created_at, updated_at FROM reports WHERE id = ?"
+  ).bind(id).first();
+  if (!row) return responseJson({ error: "ไม่พบรายงานนี้" }, 404);
+  const attachments = await env.DB.prepare(
+    "SELECT id, filename, content_type, size_bytes FROM report_attachments WHERE report_id = ? ORDER BY created_at ASC"
+  ).bind(id).all();
+  return responseJson({ report: parseReportRow(row, attachments.results || []) });
+}
+
+function normalizeStaffData(input) {
+  const actions = Array.isArray(input.correctiveActions) ? input.correctiveActions.slice(0, 12).map((item, index) => ({
+    no: String(index + 1),
+    action: cleanString(item.action, 700),
+    responsible: cleanString(item.responsible, 180),
+    targetDate: cleanString(item.targetDate, 10),
+    completionDate: cleanString(item.completionDate, 10)
+  })).filter(item => item.action || item.responsible || item.targetDate || item.completionDate) : [];
+  const team = Array.isArray(input.investigationTeam) ? input.investigationTeam.slice(0, 4).map(name => cleanString(name, 180)) : [];
+  while (team.length < 4) team.push("");
+  const investigationDate = cleanString(input.investigationDate, 10);
+  if (investigationDate && !isDate(investigationDate)) throw new Error("วันที่สอบสวนไม่ถูกต้อง");
+  const investigationTime = cleanString(input.investigationTime, 5);
+  if (investigationTime && !isTime(investigationTime)) throw new Error("เวลาสอบสวนไม่ถูกต้อง");
+  for (const action of actions) {
+    if ((action.targetDate && !isDate(action.targetDate)) || (action.completionDate && !isDate(action.completionDate))) {
+      throw new Error("รูปแบบวันที่ในตารางการแก้ไขไม่ถูกต้อง");
+    }
+  }
+  return {
+    correctiveActions: actions,
+    investigationTeam: team,
+    investigationDate,
+    investigationTime,
+    managerRecommendation: cleanString(input.managerRecommendation, 3000)
+  };
+}
+
+async function handleUpdateReport(request, id, env) {
+  if (!sameOrigin(request)) return responseJson({ error: "คำขอไม่ถูกต้อง" }, 403);
+  let input;
+  try { input = await request.json(); } catch { return responseJson({ error: "ข้อมูลไม่ถูกต้อง" }, 400); }
+  let staff;
+  try { staff = normalizeStaffData(input.staff || {}); }
+  catch (error) { return responseJson({ error: errorMessage(error) }, 400); }
+  const status = ["new", "reviewing", "closed"].includes(input.status) ? input.status : null;
+  const now = new Date().toISOString();
+  const exists = await env.DB.prepare("SELECT id FROM reports WHERE id = ?").bind(id).first();
+  if (!exists) return responseJson({ error: "ไม่พบรายงานนี้" }, 404);
+  const update = status
+    ? await env.DB.prepare("UPDATE reports SET staff_data = ?, status = ?, updated_at = ? WHERE id = ?").bind(JSON.stringify(staff), status, now, id).run()
+    : await env.DB.prepare("UPDATE reports SET staff_data = ?, updated_at = ? WHERE id = ?").bind(JSON.stringify(staff), now, id).run();
+  await env.DB.prepare(
+    "INSERT INTO report_audit (id, report_id, action, detail, created_at) VALUES (?, ?, 'staff_update', ?, ?)"
+  ).bind(crypto.randomUUID(), id, JSON.stringify({ status: status || "unchanged" }), now).run();
+  return responseJson({ success: true, changes: update.meta?.changes || 0 });
+}
+
+async function handlePhoto(id, env) {
+  const row = await env.DB.prepare(
+    "SELECT object_key, content_type, filename FROM report_attachments WHERE id = ?"
+  ).bind(id).first();
+  if (!row) return new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
+  const object = await env.UPLOADS.get(row.object_key);
+  if (!object) return new Response("Not found", { status: 404, headers: SECURITY_HEADERS });
+  return new Response(object.body, {
+    headers: {
+      "Content-Type": row.content_type,
+      "Content-Length": String(object.size),
+      "Content-Disposition": `inline; filename*=UTF-8''${encodeURIComponent(row.filename)}`,
+      "Cache-Control": "private, no-store",
+      ...SECURITY_HEADERS
+    }
+  });
+}
+
+const FONT_CSS = `
+@font-face{font-family:THSarabunPSK;src:url('https://cdn.jsdelivr.net/gh/SarabunConsortium/TH-Sarabun-PSK@master/THSarabunPSK%20Regular.ttf') format('truetype');font-style:normal;font-weight:400;font-display:swap}
+@font-face{font-family:THSarabunPSK;src:url('https://cdn.jsdelivr.net/gh/SarabunConsortium/TH-Sarabun-PSK@master/THSarabunPSK%20Bold.ttf') format('truetype');font-style:normal;font-weight:700;font-display:swap}
+@font-face{font-family:THSarabunPSK;src:url('https://cdn.jsdelivr.net/gh/SarabunConsortium/TH-Sarabun-PSK@master/THSarabunPSK%20Italic.ttf') format('truetype');font-style:italic;font-weight:400;font-display:swap}
+@font-face{font-family:THSarabunPSK;src:url('https://cdn.jsdelivr.net/gh/SarabunConsortium/TH-Sarabun-PSK@master/THSarabunPSK%20BoldItalic.ttf') format('truetype');font-style:italic;font-weight:700;font-display:swap}
+:root{font-family:THSarabunPSK,'Sarabun',Tahoma,sans-serif;color:#17313a;font-synthesis:none}
+`;
+
+const SHARED_CSS = `
+${FONT_CSS}
+@import url('https://fonts.googleapis.com/css2?family=Sarabun:wght@300;400;500;600;700&display=swap');
+:root{--ink:#17313a;--muted:#667a80;--green:#17634d;--green-2:#e7f2ed;--line:#d9e3df;--bg:#f4f7f5;--paper:#fff;--gold:#c39b4a;--red:#b5473e;--shadow:0 18px 50px rgba(22,48,52,.08)}
+*{box-sizing:border-box}html{min-width:320px}body{margin:0;background:var(--bg);color:var(--ink);font-family:THSarabunPSK,'Sarabun',Tahoma,sans-serif;font-size:20px;line-height:1.35}button,input,select,textarea{font:inherit}button{cursor:pointer}.fa-solid,.fa-regular,.fa-brands{line-height:1}
+.topbar{background:#12383a;color:#fff;padding:16px 22px;box-shadow:0 4px 24px rgba(12,37,39,.14)}.topbar-inner{max-width:1180px;margin:auto;display:flex;align-items:center;justify-content:space-between;gap:16px}.brand{display:flex;align-items:center;gap:12px}.brand-mark{width:44px;height:44px;border-radius:12px;background:#e7f2ed;color:#17634d;display:grid;place-items:center;font-size:24px}.brand-name{font-weight:700;font-size:24px;letter-spacing:.3px}.brand-sub{font-size:15px;color:#c5d7d1;line-height:1.1}.top-meta{font-size:16px;color:#d8e4df;text-align:right}.container{max-width:1120px;margin:28px auto;padding:0 20px 48px}.hero{margin:12px 0 22px;display:flex;align-items:flex-end;justify-content:space-between;gap:18px}.eyebrow{font-size:15px;font-weight:700;letter-spacing:1.4px;color:var(--green);text-transform:uppercase}.hero h1{margin:2px 0 0;font-size:34px;line-height:1.12;color:#14383a}.hero p{margin:4px 0 0;color:var(--muted);font-size:18px}.official-chip{display:inline-flex;align-items:center;gap:8px;border:1px solid #cfe0d8;background:#f6fbf8;color:#27634f;border-radius:99px;padding:7px 13px;font-size:16px;white-space:nowrap}.card{background:var(--paper);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);margin-bottom:18px;overflow:hidden}.card-head{padding:16px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:12px}.card-head .step{width:32px;height:32px;display:grid;place-items:center;background:var(--green-2);color:var(--green);border-radius:10px;font-weight:700}.card-head h2{margin:0;font-size:23px;font-weight:700}.card-head p{margin:0 0 0 auto;color:var(--muted);font-size:15px}.card-body{padding:20px}.grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:14px}.field{grid-column:span 6;min-width:0}.field.wide{grid-column:span 12}.field.third{grid-column:span 4}.field.quarter{grid-column:span 3}.field label,.label{display:block;color:#29454b;font-weight:700;font-size:18px;margin:0 0 5px}.en{font-size:14px;color:#819197;font-weight:400;margin-left:4px}.req{color:#b5473e}.control{width:100%;border:1px solid #cfdbd6;border-radius:9px;padding:9px 12px;background:#fff;color:#19373d;min-height:42px;outline:none;transition:border-color .16s,box-shadow .16s}.control:focus{border-color:#37856e;box-shadow:0 0 0 3px rgba(55,133,110,.12)}textarea.control{min-height:90px;resize:vertical}.hint{font-size:15px;color:#7a8b90;margin-top:4px}.choice-row{display:flex;flex-wrap:wrap;gap:10px 18px}.choice{display:inline-flex;align-items:center;gap:8px;font-size:18px;color:#29454b;cursor:pointer}.choice input{accent-color:#17634d;width:17px;height:17px}.classification{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.class-option{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:11px;padding:13px;background:#fbfdfb;cursor:pointer}.class-option:has(input:checked){border-color:#3a8a70;background:#f0f8f3;box-shadow:0 0 0 2px rgba(40,128,96,.08)}.class-option input{accent-color:#17634d;width:18px;height:18px}.class-option strong{display:block;font-size:19px}.class-option small{display:block;color:var(--muted);font-size:14px}.subpanel{background:#fafcfb;border:1px solid #e1e9e5;border-radius:12px;padding:15px;margin-top:14px}.subpanel h3{font-size:20px;margin:0 0 12px;color:#1b5748}.subpanel.hidden{display:none}.upload{border:1.5px dashed #adc8bc;border-radius:12px;background:#f8fcf9;padding:18px;text-align:center}.upload i{font-size:24px;color:var(--green)}.upload p{margin:4px 0;color:var(--muted);font-size:16px}.file-list{display:flex;flex-wrap:wrap;gap:8px;margin-top:12px}.file-pill{border-radius:8px;background:#e8f1ec;padding:5px 10px;font-size:15px;color:#285b49}.form-footer{display:flex;justify-content:space-between;align-items:center;gap:14px;margin-top:20px}.btn{border:0;border-radius:10px;padding:10px 18px;font-weight:700;font-size:18px;display:inline-flex;align-items:center;gap:9px;justify-content:center;transition:transform .15s,background .15s}.btn:hover{transform:translateY(-1px)}.btn-primary{background:var(--green);color:white;box-shadow:0 6px 16px rgba(23,99,77,.18)}.btn-primary:hover{background:#0f503d}.btn-light{background:#edf3ef;color:#285c49}.btn-danger{background:#faecea;color:#a43e36}.btn:disabled{opacity:.5;cursor:not-allowed;transform:none}.privacy-note{font-size:15px;color:#71848a;display:flex;gap:8px;align-items:flex-start}.footnote{text-align:center;color:#829197;font-size:15px;margin-top:22px}
+/* staff login */
+.login-wrap{max-width:470px;margin:7vh auto;padding:20px}.login-card{background:#fff;border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow);padding:30px}.login-logo{width:56px;height:56px;border-radius:16px;background:#e7f2ed;color:var(--green);display:grid;place-items:center;font-size:28px;margin-bottom:16px}.login-card h1{font-size:30px;margin:0}.login-card p{color:var(--muted);font-size:17px;margin:4px 0 22px}.remember{display:flex;align-items:center;gap:9px;font-size:17px;color:#52686d;margin:13px 0 18px}.remember input{accent-color:var(--green);width:17px;height:17px}.login-card .btn{width:100%;min-height:46px}.login-foot{text-align:center;color:#89969a;font-size:15px;margin-top:18px}
+/* dashboard */
+.dashboard{max-width:1400px;margin:0 auto;padding:24px 22px 50px}.dash-head{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:20px}.dash-head h1{margin:0;font-size:31px}.dash-head p{margin:0;color:var(--muted);font-size:16px}.dash-actions{display:flex;gap:10px;align-items:center}.stats{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:18px}.stat{background:#fff;border:1px solid var(--line);border-radius:13px;padding:15px 18px;display:flex;align-items:center;gap:13px}.stat-icon{width:42px;height:42px;border-radius:12px;background:#eff5f1;color:var(--green);display:grid;place-items:center;font-size:20px}.stat-label{font-size:15px;color:var(--muted)}.stat-value{font-size:28px;font-weight:700;line-height:1.05}.list-card{background:#fff;border:1px solid var(--line);border-radius:15px;box-shadow:var(--shadow);overflow:hidden}.list-toolbar{padding:14px 16px;display:flex;justify-content:space-between;align-items:center;gap:12px;border-bottom:1px solid var(--line)}.searchbox{position:relative;max-width:420px;flex:1}.searchbox i{position:absolute;left:12px;top:13px;color:#829399}.searchbox input{padding-left:37px}.tabs{display:flex;gap:6px;flex-wrap:wrap}.tab{border:1px solid transparent;background:transparent;color:#62767b;border-radius:8px;padding:7px 12px;font-size:16px}.tab.active{background:#e8f2ec;color:#1b624d;border-color:#d4e5dc;font-weight:700}.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:760px}th{text-align:left;color:#73858a;background:#f8faf9;font-size:15px;font-weight:700;padding:11px 14px;white-space:nowrap}td{padding:12px 14px;border-top:1px solid #edf1ef;font-size:17px;vertical-align:middle}tr.clickable{cursor:pointer}tr.clickable:hover td{background:#f8fbf9}.report-number{font-weight:700;color:#185744}.muted{color:var(--muted);font-size:15px}.status{display:inline-flex;align-items:center;border-radius:99px;padding:4px 10px;font-size:14px;font-weight:700;white-space:nowrap}.status-new{background:#fff3dc;color:#8b5c0d}.status-reviewing{background:#e7f1fb;color:#235e93}.status-closed{background:#e8f4ed;color:#226646}.empty{text-align:center;padding:45px 20px;color:#819197}.empty i{font-size:28px;display:block;margin-bottom:8px}.modal-backdrop{position:fixed;inset:0;background:rgba(12,35,38,.52);z-index:20;display:none;align-items:flex-start;justify-content:center;padding:24px;overflow:auto}.modal-backdrop.open{display:flex}.detail-modal{width:min(1050px,100%);background:#fff;border-radius:16px;box-shadow:0 24px 80px rgba(0,0,0,.22);overflow:hidden;margin:auto}.modal-head{padding:16px 20px;border-bottom:1px solid var(--line);display:flex;justify-content:space-between;align-items:center;gap:12px}.modal-head h2{margin:0;font-size:25px}.modal-close{border:0;background:#f0f4f2;border-radius:9px;width:36px;height:36px;color:#486067}.modal-content{padding:18px 20px}.detail-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}.detail-item{background:#f8faf9;border:1px solid #e7eeea;border-radius:9px;padding:9px 11px;min-width:0}.detail-item small{display:block;color:#829197;font-size:14px}.detail-item strong{font-size:17px;white-space:pre-wrap;word-break:break-word}.detail-section{margin-top:18px}.detail-section h3{font-size:20px;color:#1c5d49;border-bottom:1px solid #e2ebe6;padding-bottom:6px;margin:0 0 10px}.staff-edit{background:#f7faf8;border:1px solid #dfe9e3;border-radius:12px;padding:15px;margin-top:20px}.staff-edit h3{margin:0 0 12px;font-size:21px}.staff-actions-table{min-width:660px}.staff-actions-table input{width:100%;min-width:90px;border:1px solid #d7e1dc;padding:6px;border-radius:6px;font-size:15px}.staff-actions-table td{padding:5px}.staff-actions-table th{padding:7px}.team-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}.attachment-grid{display:flex;flex-wrap:wrap;gap:10px}.attachment{width:130px}.attachment img{width:130px;height:95px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}.attachment span{display:block;font-size:14px;color:var(--muted);overflow-wrap:anywhere}.modal-actions{display:flex;flex-wrap:wrap;gap:9px;justify-content:flex-end;padding:14px 20px;border-top:1px solid var(--line);background:#fbfcfb}.mobile-only{display:none}
+@media(max-width:760px){.topbar{padding:12px 14px}.topbar-inner{align-items:flex-start}.brand-name{font-size:21px}.top-meta{display:none}.container{padding:0 12px 30px;margin:18px auto}.hero{align-items:flex-start;flex-direction:column}.hero h1{font-size:28px}.official-chip{font-size:14px}.card-head{padding:13px 14px}.card-body{padding:14px}.field,.field.third,.field.quarter{grid-column:span 12}.classification{grid-template-columns:1fr}.form-footer{align-items:stretch;flex-direction:column}.form-footer .btn{width:100%}.dashboard{padding:17px 12px 35px}.dash-head{align-items:flex-start;flex-direction:column}.dash-actions{width:100%}.stats{grid-template-columns:repeat(2,1fr);gap:9px}.stat{padding:12px}.stat-value{font-size:24px}.list-toolbar{align-items:stretch;flex-direction:column}.searchbox{max-width:none}.modal-backdrop{padding:8px}.modal-content{padding:13px}.detail-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.team-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.modal-actions{justify-content:stretch}.modal-actions .btn{flex:1}.mobile-only{display:block}}
+`;
+
+function publicPage() {
+  return `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RESRA | แจ้งรายงานอุบัติเหตุ</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css"><script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.22.0"></script><style>${SHARED_CSS}</style></head><body>
+<header class="topbar"><div class="topbar-inner"><div class="brand"><div class="brand-mark"><i class="fa-solid fa-shield-halved"></i></div><div><div class="brand-name">REIGNWOOD <span style="color:#a8d2be">RESRA</span></div><div class="brand-sub">Emergency &amp; Safety Reporting System</div></div></div><div class="top-meta"><i class="fa-solid fa-lock"></i> ระบบรับแจ้งเหตุและความปลอดภัย</div></div></header>
+<main class="container"><div class="hero"><div><div class="eyebrow">Safety first · Report promptly</div><h1>แบบฟอร์มแจ้งอุบัติเหตุ / เหตุการณ์เกือบเกิดอุบัติเหตุ</h1><p>Accident / Incident or Nearmiss Report · FM-SHE-FO-13</p></div><div class="official-chip"><i class="fa-solid fa-file-circle-check"></i> แบบฟอร์มรายงานอย่างเป็นทางการ</div></div>
+<form id="reportForm" novalidate>
+<section class="card"><div class="card-head"><span class="step">01</span><h2>ข้อมูลทั่วไป <span class="en">General Information</span></h2><p>กรอกข้อมูลให้ครบถ้วน</p></div><div class="card-body"><div class="grid">
+<div class="field"><label>1. บริษัท <span class="en">Company</span> <b class="req">*</b></label><div class="choice-row" style="margin-bottom:8px"><label class="choice"><input type="radio" name="companyType" value="main" required> Main Contractor / ผู้รับเหมาหลัก</label><label class="choice"><input type="radio" name="companyType" value="sub"> Sub-Contractor / ผู้รับเหมาช่วง</label></div><input class="control" id="companyName" placeholder="ชื่อบริษัท" required maxlength="180"></div>
+<div class="field"><label>2. ชื่อโครงการ <span class="en">Project Name</span> <b class="req">*</b></label><input class="control" id="projectName" required maxlength="180"></div>
+<div class="field"><label>4. สถานที่เกิดเหตุ <span class="en">Incident Location</span> <b class="req">*</b></label><input class="control" id="location" required maxlength="240"></div>
+<div class="field"><label>5. ฝ่าย / แผนก <span class="en">Department / Section</span> <b class="req">*</b></label><input class="control" id="department" required maxlength="180"></div>
+<div class="field third"><label>6. วันที่เกิดเหตุ <span class="en">Date of Incident</span> <b class="req">*</b></label><input class="control" type="date" id="incidentDate" required></div>
+<div class="field third"><label>7. เวลาเกิดเหตุ <span class="en">Time of Incident</span> <b class="req">*</b></label><input class="control" type="time" id="incidentTime" required></div>
+<div class="field third"><label>เลขที่รายงาน <span class="en">Report No.</span></label><input class="control" value="ระบบกำหนดให้อัตโนมัติ" disabled></div>
+</div></div></section>
+<section class="card"><div class="card-head"><span class="step">02</span><h2>การจำแนกเหตุการณ์ <span class="en">Accident / Incident or Nearmiss Classification</span></h2></div><div class="card-body"><div class="classification">
+<label class="class-option"><input type="checkbox" name="classification" value="injury"><span><strong>8. การบาดเจ็บ / เจ็บป่วย</strong><small>Injury / illness</small></span></label>
+<label class="class-option"><input type="checkbox" name="classification" value="property"><span><strong>9. ทรัพย์สินเสียหาย</strong><small>Property Damage</small></span></label>
+<label class="class-option"><input type="checkbox" name="classification" value="nearmiss"><span><strong>10. เหตุการณ์เกือบเกิดอุบัติเหตุ</strong><small>Nearmiss</small></span></label>
+</div>
+<div id="injuryPanel" class="subpanel hidden"><h3>8. รายละเอียดการบาดเจ็บ / เจ็บป่วย <span class="en">Injury / Illness Details</span></h3><div class="grid">
+<div class="field"><label>8.1 ชื่อผู้ประสบอุบัติเหตุ <span class="en">Injured Person Name</span></label><input class="control" id="injuryName"></div>
+<div class="field third"><label>8.2 เพศ <span class="en">Gender</span></label><select class="control" id="gender"><option value="">เลือก</option><option value="Male">ชาย / Male</option><option value="Female">หญิง / Female</option></select></div>
+<div class="field third"><label>8.3 อายุ <span class="en">Age (ปี)</span></label><input class="control" id="age" type="number" min="0" max="120"></div>
+<div class="field third"><label>8.4 ตำแหน่ง <span class="en">Position</span></label><input class="control" id="position"></div>
+<div class="field third"><label>8.5 อายุงาน (ปี) <span class="en">Period of Work - Years</span></label><input class="control" id="workYears" type="number" min="0" max="80"></div>
+<div class="field third"><label>8.5 อายุงาน (เดือน) <span class="en">Months</span></label><input class="control" id="workMonths" type="number" min="0" max="11"></div>
+<div class="field third"><label>8.6 จำนวนวันที่หยุดงาน <span class="en">Loss Day Time</span></label><input class="control" id="lossDays" type="number" min="0" max="10000"></div>
+<div class="field"><label>8.7 ส่วนของร่างกายที่ได้รับบาดเจ็บ <span class="en">Body Part Injured</span></label><input class="control" id="bodyPart"></div>
+<div class="field wide"><label>8.8 ลักษณะของการบาดเจ็บ <span class="en">Injured Type</span></label><div class="choice-row">
+${["Slip/Fall|ลื่น / หกล้ม","Bump/Hit|กระแทก / ชน","High level falling|ตกจากที่สูง","Cut/Tear|ตัด / ฉีก","Object into eyes|วัตถุเข้าตา","Struck by falling object|วัตถุตก / หล่น","Caught between|หนีบ","Others|อื่น ๆ"].map(x=>{const [v,l]=x.split("|");return `<label class="choice"><input type="checkbox" name="injuryTypes" value="${v}">${l}</label>`}).join("")}
+</div><input class="control" id="injuryOther" style="margin-top:8px" placeholder="ระบุกรณีอื่น ๆ (ถ้ามี)"></div>
+<div class="field"><label>8.9 แหล่ง หรือสิ่งที่ทำให้เกิดการบาดเจ็บ <span class="en">Source of Injury</span></label><textarea class="control" id="source"></textarea></div>
+<div class="field"><label>8.10 การปฐมพยาบาลเบื้องต้น <span class="en">First Aid</span></label><textarea class="control" id="firstAid"></textarea></div>
+</div></div>
+<div id="propertyPanel" class="subpanel hidden"><h3>9. รายละเอียดทรัพย์สินเสียหาย <span class="en">Property Damage</span></h3><div class="grid"><div class="field"><label>9.1 ประเภททรัพย์สินที่เสียหาย <span class="en">Type of Property Damage</span></label><input class="control" id="propertyType"></div><div class="field"><label>9.3 ค่าความเสียหายโดยประมาณ (บาท) <span class="en">Estimate Cost of Property Damage</span></label><input class="control" id="propertyCost" placeholder="ระบุตัวเลขหรือประมาณการ"></div><div class="field wide"><label>9.2 ลักษณะความเสียหาย <span class="en">Description of Property Damage</span></label><textarea class="control" id="propertyDescription"></textarea></div></div></div>
+<div id="nearmissPanel" class="subpanel hidden"><h3>10. รายละเอียดเหตุการณ์เกือบเกิดอุบัติเหตุ <span class="en">Nearmiss</span></h3><div class="grid"><div class="field"><label>10.2 ค่าความเสียหายหากเกิดอุบัติเหตุ (โดยประมาณ) <span class="en">Estimate Cost if Incident Occurred</span></label><input class="control" id="nearCost" placeholder="ระบุตัวเลขหรือประมาณการ"></div><div class="field wide"><label>10.1 รายละเอียดของเหตุการณ์ <span class="en">Nearmiss Description</span></label><textarea class="control" id="nearDescription"></textarea></div></div></div>
+</div></section>
+<section class="card"><div class="card-head"><span class="step">03</span><h2>รายละเอียดและการดำเนินการ <span class="en">Description &amp; Immediate Action</span></h2></div><div class="card-body"><div class="grid">
+<div class="field wide"><label>10. รายละเอียดของการเกิดอุบัติเหตุ <span class="en">Description How the Incident Occurred</span></label><textarea class="control" id="description" required style="min-height:130px" placeholder="อธิบายลำดับเหตุการณ์ สภาพแวดล้อม และข้อมูลที่เกี่ยวข้อง"></textarea></div>
+<div class="field wide"><label>11. ภาพประกอบ <span class="en">Photograph</span></label><div class="upload"><i class="fa-solid fa-cloud-arrow-up"></i><p>เลือกภาพถ่ายประกอบเหตุการณ์ (สูงสุด 3 รูป, JPG / PNG / WEBP, รูปละไม่เกิน 5 MB)</p><input class="control" type="file" id="photos" accept="image/jpeg,image/png,image/webp" multiple style="max-width:460px;margin:8px auto 0"><div class="file-list" id="fileList"></div></div></div>
+<div class="field wide"><label>12. การดำเนินการแก้ไขเบื้องต้น <span class="en">Immediately Corrective Action</span></label><textarea class="control" id="immediateAction"></textarea></div>
+<div class="field"><label>13. ผู้รายงาน <span class="en">Reported By</span> <b class="req">*</b></label><input class="control" id="reportedBy" required></div>
+<div class="field"><label>วันที่ <span class="en">Date</span></label><input class="control" type="date" id="reportedDate"></div>
+<div class="field"><label>14. หัวหน้างาน <span class="en">Supervisor</span></label><input class="control" id="supervisor"></div>
+<div class="field"><label>วันที่ <span class="en">Date</span></label><input class="control" type="date" id="supervisorDate"></div>
+<div class="field wide"><label>14. ความจำเป็นในการสอบสวน <span class="en">Investigation Requirement</span></label><div class="choice-row"><label class="choice"><input type="radio" name="investigationRequired" value="necessary"> จำเป็น / Necessary</label><label class="choice"><input type="radio" name="investigationRequired" value="not-necessary"> ไม่จำเป็น / Not Necessary</label></div></div>
+</div></div></section>
+<section class="card"><div class="card-head"><span class="step">04</span><h2>สาเหตุเบื้องต้นของการเกิดอุบัติเหตุ <span class="en">Basic Causes of Accident / Incident</span></h2></div><div class="card-body"><div class="grid"><div class="field wide"><div class="choice-row" style="display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 20px">
+${["Failure to communicate / misunderstanding|เกิดความผิดพลาดจากการสื่อสาร / ความเข้าใจไม่ถูกต้อง","Inadequate warning sign or safety device|สัญญาณการเตือน หรืออุปกรณ์ความปลอดภัยไม่เพียงพอ","Failure to follow rules or established procedures|ไม่ปฏิบัติตามกฎระเบียบ","Improper manual handling|คู่มือการปฏิบัติงานไม่เหมาะสม","Failure to properly use personal protective equipment|ใช้อุปกรณ์ป้องกันอันตรายไม่เหมาะสมกับงาน","Poor housekeeping|ขาดความเป็นระเบียบเรียบร้อย","Failure to properly use tools or equipments|ใช้อุปกรณ์และเครื่องมือไม่เหมาะสมกับงาน","Inadequate or improper guards|ไม่มีเครื่องกำบัง หรือเครื่องกำบังไม่เหมาะสม","Lack of skill|ขาดทักษะในการปฏิบัติงาน","A narrow working area|สถานที่ทำงานคับแคบ","Others|อื่น ๆ"].map(x=>{const [v,l]=x.split("|");return `<label class="choice"><input type="checkbox" name="basicCauses" value="${v}">${l}<span class="en">${v}</span></label>`}).join("")}
+</div><input class="control" id="otherCause" style="margin-top:12px" placeholder="ระบุสาเหตุอื่น ๆ (ถ้ามี)"></div></div><div class="privacy-note" style="margin-top:16px"><i class="fa-solid fa-circle-info"></i><span>ข้อ 16–19 เป็นส่วนสำหรับเจ้าหน้าที่ผู้รับผิดชอบเท่านั้น จะไม่แสดงในแบบฟอร์มแจ้งเหตุนี้</span></div></div></section>
+<div class="form-footer"><div class="privacy-note"><i class="fa-solid fa-shield-halved"></i><span>ข้อมูลจะถูกส่งไปยังระบบรายงานความปลอดภัยของ Reignwood เพื่อให้เจ้าหน้าที่ตรวจสอบและดำเนินการต่อ</span></div><button class="btn btn-primary" type="submit" id="submitBtn"><i class="fa-solid fa-paper-plane"></i> ส่งรายงานเหตุการณ์</button></div>
+</form><div class="footnote">RESRA · Reignwood Emergency &amp; Safety Reporting System · FM-SHE-FO-13</div></main>
+<script>
+const form=document.getElementById('reportForm');
+const byId=id=>document.getElementById(id);
+const checked=name=>Array.from(document.querySelectorAll('input[name="'+name+'"]:checked')).map(x=>x.value);
+const value=id=>byId(id)?.value?.trim()||'';
+function togglePanels(){byId('injuryPanel').classList.toggle('hidden',!checked('classification').includes('injury'));byId('propertyPanel').classList.toggle('hidden',!checked('classification').includes('property'));byId('nearmissPanel').classList.toggle('hidden',!checked('classification').includes('nearmiss'));}
+document.querySelectorAll('input[name="classification"]').forEach(el=>el.addEventListener('change',togglePanels));
+byId('photos').addEventListener('change',()=>{const files=Array.from(byId('photos').files||[]);byId('fileList').innerHTML=files.map(f=>'<span class="file-pill"><i class="fa-regular fa-image"></i> '+f.name.replace(/[<>]/g,'')+'</span>').join('');});
+form.addEventListener('submit',async e=>{e.preventDefault();if(!form.reportValidity())return;if(!checked('classification').length){await Swal.fire({icon:'warning',title:'กรุณาเลือกประเภทเหตุการณ์',text:'เลือกอย่างน้อยหนึ่งรายการจากข้อ 8–10'});return;}const photos=Array.from(byId('photos').files||[]);if(photos.length>3||photos.some(f=>f.size>5*1024*1024||!['image/jpeg','image/png','image/webp'].includes(f.type))){await Swal.fire({icon:'warning',title:'ไฟล์ภาพไม่ถูกต้อง',text:'แนบได้สูงสุด 3 รูป รองรับ JPG, PNG หรือ WEBP ขนาดไม่เกิน 5 MB ต่อรูป'});return;}
+const payload={companyType:document.querySelector('input[name="companyType"]:checked')?.value||'',companyName:value('companyName'),projectName:value('projectName'),location:value('location'),department:value('department'),incidentDate:value('incidentDate'),incidentTime:value('incidentTime'),classification:checked('classification'),injury:{personName:value('injuryName'),gender:value('gender'),age:value('age'),position:value('position'),workYears:value('workYears'),workMonths:value('workMonths'),lossDays:value('lossDays'),bodyPart:value('bodyPart'),injuryTypes:checked('injuryTypes'),otherType:value('injuryOther'),source:value('source'),firstAid:value('firstAid')},property:{type:value('propertyType'),description:value('propertyDescription'),estimatedCost:value('propertyCost')},nearmiss:{description:value('nearDescription'),estimatedCost:value('nearCost')},description:value('description'),immediateCorrectiveAction:value('immediateAction'),reportedBy:value('reportedBy'),reportedDate:value('reportedDate'),supervisor:value('supervisor'),supervisorDate:value('supervisorDate'),investigationRequired:document.querySelector('input[name="investigationRequired"]:checked')?.value||'',basicCauses:checked('basicCauses'),otherCause:value('otherCause')};
+const fd=new FormData();fd.append('payload',JSON.stringify(payload));photos.forEach(f=>fd.append('photos',f));const btn=byId('submitBtn');btn.disabled=true;btn.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> กำลังส่งรายงาน';
+try{const res=await fetch('/api/reports',{method:'POST',body:fd});const data=await res.json();if(!res.ok)throw new Error(data.error||'ไม่สามารถส่งรายงานได้');await Swal.fire({icon:'success',title:'ส่งรายงานสำเร็จ',html:'เลขที่รายงานของคุณคือ<br><strong style="font-size:24px;color:#17634d">'+data.reportNo+'</strong><br><span style="color:#6b7c80">โปรดบันทึกเลขที่รายงานนี้ไว้สำหรับอ้างอิง</span>',confirmButtonText:'รับทราบ',confirmButtonColor:'#17634d'});form.reset();togglePanels();byId('fileList').innerHTML='';window.scrollTo({top:0,behavior:'smooth'});}catch(err){await Swal.fire({icon:'error',title:'ส่งรายงานไม่สำเร็จ',text:err.message||'กรุณาลองใหม่อีกครั้ง',confirmButtonColor:'#17634d'});}finally{btn.disabled=false;btn.innerHTML='<i class="fa-solid fa-paper-plane"></i> ส่งรายงานเหตุการณ์';}});
+togglePanels();
+</script></body></html>`;
+}
+
+function loginPage() {
+  return `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RESRA | เจ้าหน้าที่</title><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css"><script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.22.0"></script><style>${SHARED_CSS}</style></head><body><header class="topbar"><div class="topbar-inner"><div class="brand"><div class="brand-mark"><i class="fa-solid fa-shield-halved"></i></div><div><div class="brand-name">REIGNWOOD <span style="color:#a8d2be">RESRA</span></div><div class="brand-sub">Staff Control Center</div></div></div><div class="top-meta">Emergency &amp; Safety Reporting System</div></div></header><main class="login-wrap"><div class="login-card"><div class="login-logo"><i class="fa-solid fa-user-shield"></i></div><div class="eyebrow">Staff access</div><h1>เข้าสู่ระบบเจ้าหน้าที่</h1><p>กรุณากรอกรหัสเข้าใช้งานเพื่อจัดการรายงานอุบัติเหตุ</p><form id="loginForm"><label class="label" for="password">รหัสเข้าใช้งาน</label><div style="position:relative"><input class="control" id="password" type="password" inputmode="numeric" autocomplete="current-password" required autofocus placeholder="กรอกรหัสเข้าใช้งาน" style="padding-right:45px"><button type="button" id="togglePassword" aria-label="แสดงรหัส" style="position:absolute;right:9px;top:7px;border:0;background:transparent;color:#829197;padding:5px"><i class="fa-regular fa-eye"></i></button></div><label class="remember"><input type="checkbox" id="remember"> จดจำการเข้าสู่ระบบ</label><button class="btn btn-primary" id="loginBtn" type="submit"><i class="fa-solid fa-right-to-bracket"></i> เข้าสู่ระบบ</button></form><div class="login-foot"><i class="fa-solid fa-lock"></i> ระบบนี้สำหรับเจ้าหน้าที่ที่ได้รับอนุญาตเท่านั้น</div></div><div class="footnote"><a href="/" style="color:#467360;text-decoration:none"><i class="fa-solid fa-arrow-left"></i> กลับไปหน้าแจ้งเหตุ</a></div></main><script>const form=document.getElementById('loginForm');const pass=document.getElementById('password');document.getElementById('togglePassword').addEventListener('click',()=>{pass.type=pass.type==='password'?'text':'password';});form.addEventListener('submit',async e=>{e.preventDefault();if(!form.reportValidity())return;const btn=document.getElementById('loginBtn');btn.disabled=true;btn.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> กำลังตรวจสอบ';try{const r=await fetch('/api/login',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({password:pass.value,remember:document.getElementById('remember').checked})});const d=await r.json();if(!r.ok)throw new Error(d.error||'เข้าสู่ระบบไม่สำเร็จ');location.href='/dashboard';}catch(err){await Swal.fire({icon:'error',title:'ไม่สามารถเข้าสู่ระบบได้',text:err.message,confirmButtonColor:'#17634d'});pass.focus();pass.select();}finally{btn.disabled=false;btn.innerHTML='<i class="fa-solid fa-right-to-bracket"></i> เข้าสู่ระบบ';}});</script></body></html>`;
+}
+
+function dashboardPage() {
+  return `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RESRA | Dashboard</title><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css"><script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.22.0"></script><style>${SHARED_CSS}</style></head><body><header class="topbar"><div class="topbar-inner"><div class="brand"><div class="brand-mark"><i class="fa-solid fa-shield-halved"></i></div><div><div class="brand-name">REIGNWOOD <span style="color:#a8d2be">RESRA</span></div><div class="brand-sub">Emergency &amp; Safety Reporting System</div></div></div><div class="top-meta"><i class="fa-solid fa-user-shield"></i> Staff Control Center</div></div></header>
+<main class="dashboard"><div class="dash-head"><div><div class="eyebrow">Management console</div><h1>ศูนย์จัดการรายงานอุบัติเหตุ</h1><p>Accident / Incident &amp; Nearmiss Report Management</p></div><div class="dash-actions"><a href="/" class="btn btn-light" style="text-decoration:none"><i class="fa-solid fa-file-circle-plus"></i> หน้าแจ้งเหตุ</a><button class="btn btn-light" id="logoutBtn"><i class="fa-solid fa-arrow-right-from-bracket"></i> ออกจากระบบ</button></div></div>
+<section class="stats"><div class="stat"><div class="stat-icon"><i class="fa-solid fa-folder-open"></i></div><div><div class="stat-label">รายงานทั้งหมด</div><div class="stat-value" id="statTotal">–</div></div></div><div class="stat"><div class="stat-icon" style="background:#fff5e4;color:#9a6714"><i class="fa-solid fa-inbox"></i></div><div><div class="stat-label">รายการใหม่</div><div class="stat-value" id="statNew">–</div></div></div><div class="stat"><div class="stat-icon" style="background:#e9f2fb;color:#346c9c"><i class="fa-solid fa-magnifying-glass-chart"></i></div><div><div class="stat-label">อยู่ระหว่างตรวจสอบ</div><div class="stat-value" id="statReviewing">–</div></div></div><div class="stat"><div class="stat-icon" style="background:#eaf5ee;color:#2e7650"><i class="fa-solid fa-circle-check"></i></div><div><div class="stat-label">ปิดรายงานแล้ว</div><div class="stat-value" id="statClosed">–</div></div></div></section>
+<section class="list-card"><div class="list-toolbar"><div class="searchbox"><i class="fa-solid fa-magnifying-glass"></i><input id="search" class="control" placeholder="ค้นหาเลขที่รายงาน โครงการ บริษัท หรือผู้รายงาน"></div><div class="tabs"><button class="tab active" data-status="all">ทั้งหมด</button><button class="tab" data-status="new">รายการใหม่</button><button class="tab" data-status="reviewing">กำลังตรวจสอบ</button><button class="tab" data-status="closed">ปิดแล้ว</button></div></div><div class="table-wrap"><table><thead><tr><th>เลขที่รายงาน</th><th>วันที่เกิดเหตุ</th><th>โครงการ / บริษัท</th><th>ประเภทเหตุการณ์</th><th>ผู้รายงาน</th><th>สถานะ</th><th>วันที่รับแจ้ง</th></tr></thead><tbody id="reportRows"><tr><td colspan="7" class="empty"><i class="fa-solid fa-spinner fa-spin"></i>กำลังโหลดรายงาน...</td></tr></tbody></table></div><div class="muted" id="resultCount" style="padding:10px 16px;border-top:1px solid #edf1ef">–</div></section>
+</main>
+<div class="modal-backdrop" id="detailBackdrop"><section class="detail-modal"><div class="modal-head"><div><h2 id="detailTitle">รายละเอียดรายงาน</h2><div class="muted" id="detailSubtitle"></div></div><button class="modal-close" id="closeDetail"><i class="fa-solid fa-xmark"></i></button></div><div class="modal-content" id="detailContent"></div><div class="modal-actions"><button class="btn btn-light" id="printBtn"><i class="fa-solid fa-file-pdf"></i> พิมพ์ PDF</button><button class="btn btn-primary" id="saveBtn"><i class="fa-solid fa-floppy-disk"></i> บันทึกข้อมูลเจ้าหน้าที่</button></div></section></div>
+<script>
+const $=id=>document.getElementById(id);let currentStatus='all',currentReport=null,searchTimer=null;
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const statusLabel=s=>s==='closed'?'ปิดรายงานแล้ว':s==='reviewing'?'อยู่ระหว่างตรวจสอบ':'รายการใหม่';
+const statusClass=s=>s==='closed'?'status-closed':s==='reviewing'?'status-reviewing':'status-new';
+const classificationLabel=p=>(p||[]).map(x=>x==='injury'?'บาดเจ็บ':x==='property'?'ทรัพย์สินเสียหาย':'Nearmiss').join(', ')||'–';
+async function api(url,options={}){const r=await fetch(url,{...options,headers:{...(options.headers||{})}});let d={};try{d=await r.json()}catch{}if(r.status===401){location.href='/dashboard';throw new Error('กรุณาเข้าสู่ระบบใหม่')}if(!r.ok)throw new Error(d.error||'เกิดข้อผิดพลาด');return d;}
+async function loadReports(){const q=$('search').value.trim();$('reportRows').innerHTML='<tr><td colspan="7" class="empty"><i class="fa-solid fa-spinner fa-spin"></i>กำลังโหลดรายงาน...</td></tr>';try{const d=await api('/api/admin/reports?status='+encodeURIComponent(currentStatus)+'&q='+encodeURIComponent(q));$('statTotal').textContent=d.summary.total;$('statNew').textContent=d.summary.new;$('statReviewing').textContent=d.summary.reviewing;$('statClosed').textContent=d.summary.closed;$('resultCount').textContent='แสดง '+d.reports.length+' รายการ จาก '+d.total+' รายการ';if(!d.reports.length){$('reportRows').innerHTML='<tr><td colspan="7" class="empty"><i class="fa-regular fa-folder-open"></i>ยังไม่มีรายงานในเงื่อนไขนี้</td></tr>';return;} $('reportRows').innerHTML=d.reports.map(r=>\`<tr class="clickable" data-id="\${esc(r.id)}"><td><span class="report-number">\${esc(r.reportNo)}</span></td><td>\${esc(r.payload.incidentDate||'–')}<div class="muted">\${esc(r.payload.incidentTime||'')}</div></td><td>\${esc(r.payload.projectName||'–')}<div class="muted">\${esc(r.payload.companyName||'')}</div></td><td>\${esc(classificationLabel(r.payload.classification))}</td><td>\${esc(r.payload.reportedBy||'–')}</td><td><span class="status \${statusClass(r.status)}">\${statusLabel(r.status)}</span></td><td>\${esc((r.createdAt||'').slice(0,10))}</td></tr>\`).join('');document.querySelectorAll('#reportRows tr[data-id]').forEach(row=>row.addEventListener('click',()=>openReport(row.dataset.id)));}catch(e){$('reportRows').innerHTML='<tr><td colspan="7" class="empty">'+esc(e.message)+'</td></tr>';}}
+function detailItem(label,value){return \`<div class="detail-item"><small>\${esc(label)}</small><strong>\${esc(value||'–')}</strong></div>\`;}
+function sectionHtml(title,items){return \`<div class="detail-section"><h3>\${title}</h3><div class="detail-grid">\${items.join('')}</div></div>\`;}
+function staffForm(staff,status){const actions=Array.isArray(staff.correctiveActions)?staff.correctiveActions:[];const rows=Array.from({length:5},(_,i)=>actions[i]||{});return \`<div class="staff-edit" id="staffEditor"><h3><i class="fa-solid fa-clipboard-check"></i> ส่วนเจ้าหน้าที่ (ข้อ 16–19)</h3><div class="field" style="max-width:260px;margin-bottom:12px"><label for="statusSelect">สถานะรายงาน</label><select class="control" id="statusSelect"><option value="new" \${status==='new'?'selected':''}>รับแจ้งใหม่</option><option value="reviewing" \${status==='reviewing'?'selected':''}>กำลังดำเนินการ</option><option value="closed" \${status==='closed'?'selected':''}>ปิดรายงานแล้ว</option></select></div><div class="detail-section"><h3>16. การแก้ไขและป้องกัน / Corrective and Preventive Action</h3><div class="table-wrap"><table class="staff-actions-table"><thead><tr><th style="width:42px">ลำดับ</th><th>การแก้ไขและป้องกัน</th><th>ผู้รับผิดชอบ</th><th>กำหนดเสร็จ</th><th>วันที่เสร็จ</th></tr></thead><tbody>\${rows.map((a,i)=>\`<tr><td>\${i+1}</td><td><input data-action="action" data-index="\${i}" value="\${esc(a.action||'')}" placeholder="รายละเอียดการแก้ไข"></td><td><input data-action="responsible" data-index="\${i}" value="\${esc(a.responsible||'')}" placeholder="ผู้รับผิดชอบ"></td><td><input type="date" data-action="targetDate" data-index="\${i}" value="\${esc(a.targetDate||'')}"></td><td><input type="date" data-action="completionDate" data-index="\${i}" value="\${esc(a.completionDate||'')}"></td></tr>\`).join('')}</tbody></table></div></div><div class="detail-section"><h3>17. ทีมสอบสวน / Investigation Team</h3><div class="team-grid">\${Array.from({length:4},(_,i)=>\`<div><label class="label">17.\${i+1}</label><input class="control" data-team="\${i}" value="\${esc(staff.investigationTeam?.[i]||'')}" placeholder="ชื่อ-นามสกุล"></div>\`).join('')}</div></div><div class="detail-section"><h3>18. วันที่สอบสวน / Investigation Date &amp; 19. เวลา / Investigation Time</h3><div class="grid"><div class="field"><label>วันที่สอบสวน</label><input type="date" class="control" id="staffInvestigationDate" value="\${esc(staff.investigationDate||'')}"></div><div class="field"><label>เวลาสอบสวน</label><input type="time" class="control" id="staffInvestigationTime" value="\${esc(staff.investigationTime||'')}"></div></div></div><div class="detail-section"><h3>19. ความคิดเห็นหรือข้อเสนอแนะจากผู้จัดการโครงการ / Recommendation or Suggestion from Site Manager</h3><textarea class="control" id="managerRecommendation" style="min-height:100px">\${esc(staff.managerRecommendation||'')}</textarea></div></div>\`;}
+async function openReport(id){try{const d=await api('/api/admin/reports/'+encodeURIComponent(id));currentReport=d.report;renderDetail();$('detailBackdrop').classList.add('open');document.body.style.overflow='hidden';}catch(e){Swal.fire({icon:'error',title:'เปิดรายงานไม่ได้',text:e.message,confirmButtonColor:'#17634d'});}}
+function renderDetail(){const r=currentReport,p=r.payload,s=r.staff||{};$('detailTitle').textContent=r.reportNo;$('detailSubtitle').textContent='สร้างเมื่อ '+(r.createdAt||'').replace('T',' ').slice(0,16);const items=[detailItem('1. บริษัท / Company',(p.companyType==='sub'?'Sub-Contractor · ':'Main Contractor · ')+p.companyName),detailItem('2. ชื่อโครงการ / Project Name',p.projectName),detailItem('4. สถานที่เกิดเหตุ / Incident Location',p.location),detailItem('5. ฝ่าย / แผนก / Department',p.department),detailItem('6. วันที่เกิดเหตุ / Date',p.incidentDate),detailItem('7. เวลาเกิดเหตุ / Time',p.incidentTime),detailItem('ประเภทเหตุการณ์',classificationLabel(p.classification))];let html=sectionHtml('ข้อมูลทั่วไป / General Information',items);if(p.classification?.includes('injury')){const i=p.injury||{};html+=sectionHtml('8. การบาดเจ็บ / เจ็บป่วย · Injury / Illness',[detailItem('8.1 ผู้ประสบเหตุ',i.personName),detailItem('8.2 เพศ / อายุ',(i.gender||'')+' '+(i.age||'')),detailItem('8.4 ตำแหน่ง',i.position),detailItem('8.5 อายุงาน',(i.workYears||'0')+' ปี '+(i.workMonths||'0')+' เดือน'),detailItem('8.6 วันที่หยุดงาน',i.lossDays),detailItem('8.7 ส่วนของร่างกาย',i.bodyPart),detailItem('8.8 ลักษณะการบาดเจ็บ',(i.injuryTypes||[]).join(', ')+(i.otherType?' · '+i.otherType:'')),detailItem('8.9 แหล่งที่ทำให้บาดเจ็บ',i.source),detailItem('8.10 การปฐมพยาบาล',i.firstAid)]);}if(p.classification?.includes('property')){const x=p.property||{};html+=sectionHtml('9. ทรัพย์สินเสียหาย · Property Damage',[detailItem('9.1 ประเภททรัพย์สิน',x.type),detailItem('9.2 ลักษณะความเสียหาย',x.description),detailItem('9.3 ค่าความเสียหาย (บาท)',x.estimatedCost)]);}if(p.classification?.includes('nearmiss')){const x=p.nearmiss||{};html+=sectionHtml('10. เหตุการณ์เกือบเกิดอุบัติเหตุ · Nearmiss',[detailItem('10.1 รายละเอียด',x.description),detailItem('10.2 ค่าเสียหายหากเกิดอุบัติเหตุ',x.estimatedCost)]);}html+=sectionHtml('รายละเอียดและการดำเนินการ',[detailItem('10. รายละเอียดการเกิดเหตุ',p.description),detailItem('12. การแก้ไขเบื้องต้น',p.immediateCorrectiveAction),detailItem('13. ผู้รายงาน / วันที่',(p.reportedBy||'')+' · '+(p.reportedDate||'')),detailItem('14. หัวหน้างาน / วันที่',(p.supervisor||'')+' · '+(p.supervisorDate||'')),detailItem('14. การสอบสวน',p.investigationRequired==='necessary'?'จำเป็น / Necessary':p.investigationRequired==='not-necessary'?'ไม่จำเป็น / Not Necessary':'–'),detailItem('15. สาเหตุเบื้องต้น',(p.basicCauses||[]).join(', ')+(p.otherCause?' · '+p.otherCause:''))]);if(r.attachments?.length){html+=\`<div class="detail-section"><h3>11. ภาพประกอบ / Photograph</h3><div class="attachment-grid">\${r.attachments.map(a=>\`<div class="attachment"><img src="/api/admin/photos/\${encodeURIComponent(a.id)}" alt="ภาพประกอบ"><span>\${esc(a.filename)}</span></div>\`).join('')}</div></div>\`;}html+=staffForm(s,r.status);$('detailContent').innerHTML=html;}
+function collectStaff(){const actions=[];for(let i=0;i<5;i++){const get=key=>document.querySelector('[data-action="'+key+'"][data-index="'+i+'"]')?.value?.trim()||'';actions.push({action:get('action'),responsible:get('responsible'),targetDate:get('targetDate'),completionDate:get('completionDate')});}return {correctiveActions:actions,investigationTeam:Array.from({length:4},(_,i)=>document.querySelector('[data-team="'+i+'"]').value.trim()),investigationDate:$('staffInvestigationDate').value,investigationTime:$('staffInvestigationTime').value,managerRecommendation:$('managerRecommendation').value.trim()};}
+function printDocument(){if(!currentReport)return;const r=currentReport,p=r.payload,s=r.staff||{};const fmt=v=>esc(v||'');const box=(n,th,en,v)=>\`<div class="cell"><div class="fieldname"><b>\${n}. \${th}</b><small>\${en}</small></div><div class="value">\${fmt(v)}</div></div>\`;const check=(text,yes)=>\`<span class="check">\${yes?'☑':'□'} \${esc(text)}</span>\`;const photos=(r.attachments||[]).map(a=>\`<img src="/api/admin/photos/\${encodeURIComponent(a.id)}">\`).join('');const printHtml=\`<!doctype html><html lang="th"><head><meta charset="utf-8"><title>\${fmt(r.reportNo)} - Accident Report</title><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css"><style>${FONT_CSS}
+@page{size:A4 portrait;margin:8mm}*{box-sizing:border-box}body{font-family:THSarabunPSK,'Sarabun',sans-serif;color:#111;font-size:12pt;margin:0;line-height:1.16}.page{width:194mm;min-height:280mm;position:relative;page-break-after:always;padding:0}.page:last-child{page-break-after:auto}.print-header{display:grid;grid-template-columns:42mm 1fr 37mm;border:1px solid #222;min-height:22mm}.logo{border-right:1px solid #222;display:flex;align-items:center;padding:4mm;font-family:Arial,sans-serif;font-weight:bold;color:#245b45;font-size:11pt}.title{border-right:1px solid #222;text-align:center;padding:2mm 3mm;display:flex;flex-direction:column;justify-content:center}.title strong{font-family:Georgia,serif;font-size:12pt}.title span{font-size:12pt;margin-top:2mm}.code{text-align:center;display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:11pt}.row{display:grid;border-left:1px solid #222;border-right:1px solid #222;border-bottom:1px solid #222}.cols-3{grid-template-columns:1.15fr 1fr .8fr}.cols-2{grid-template-columns:1.4fr 1fr}.cols-3equal{grid-template-columns:repeat(3,1fr)}.cell{border-right:1px solid #222;min-height:16mm;padding:2mm 2.4mm;position:relative}.cell:last-child{border-right:0}.fieldname{font-weight:bold;font-size:11pt}.fieldname small{display:block;font-size:9.5pt;font-weight:normal}.value{min-height:6mm;border-bottom:1px dotted #aaa;margin-top:2mm;padding:0 1mm;font-size:12pt;white-space:pre-wrap;overflow-wrap:anywhere}.value.multi{min-height:16mm}.bar{background:#e8e8e8;border:1px solid #222;border-top:0;padding:1mm 2.5mm;font-weight:bold;font-size:10pt}.classrow{display:grid;grid-template-columns:1.35fr 1fr 1fr;border-left:1px solid #222;border-right:1px solid #222;border-bottom:1px solid #222}.classcell{padding:2mm;border-right:1px solid #222}.classcell:last-child{border-right:0}.classcell .fieldname{text-align:center}.check{display:inline-block;margin:1mm 3mm 0 0;font-size:10pt}.inner-grid{display:grid;grid-template-columns:1.2fr 1fr 1fr}.inner-grid .cell{min-height:19mm}.injury-block{grid-column:1;grid-row:1 / span 5}.prop-block{grid-column:2;grid-row:1 / span 3}.near-block{grid-column:3;grid-row:1 / span 5}.injury-sub{display:grid;grid-template-columns:1fr 1fr}.injury-sub .cell{min-height:15mm}.photo-box{min-height:42mm;display:flex;gap:3mm;flex-wrap:wrap;align-items:flex-start;padding:2mm}.photo-box img{max-width:48%;max-height:55mm;object-fit:contain;border:1px solid #ccc}.wide-text{min-height:28mm}.line-cell{min-height:12mm}.signature-row{display:grid;grid-template-columns:1fr 1fr;border-left:1px solid #222;border-right:1px solid #222;border-bottom:1px solid #222}.signature-row .cell{min-height:15mm}.causes{display:grid;grid-template-columns:1fr 1fr;border:1px solid #222;border-top:0;padding:2mm 4mm;gap:1mm 6mm}.causes .check{display:block;margin:0}.staff-table{width:100%;border-collapse:collapse;font-size:10pt}.staff-table th,.staff-table td{border:1px solid #222;padding:1.5mm;text-align:center;vertical-align:middle}.staff-table th{font-weight:bold}.staff-table td{text-align:left;height:12mm}.team{display:grid;grid-template-columns:repeat(4,1fr);border-left:1px solid #222;border-right:1px solid #222;border-bottom:1px solid #222}.team .cell{text-align:center;height:18mm}.manager{border:1px solid #222;border-top:0;min-height:28mm;padding:2mm}.page-no{text-align:center;font-size:10pt;margin-top:2mm}.tiny{font-size:9pt;color:#333}.bold{font-weight:bold}.muted{color:#444}@media screen{body{background:#ddd;padding:10mm}.page{background:#fff;margin:0 auto 10mm;padding:0;box-shadow:0 4px 25px #999}}@media print{body{padding:0}.page{zoom:.85;width:228.24mm;min-height:323mm}.page-no{position:absolute;bottom:0;left:0;right:0;margin:0}.page:last-child{break-after:auto}}
+</style></head><body>
+<section class="page"><div class="print-header"><div class="logo">REIGNWOOD<br>PARK</div><div class="title"><strong>Accident/Incident or Nearmiss Report</strong><span>รายงานการเกิดอุบัติเหตุ/อุบัติการณ์ หรือเหตุการณ์เกือบเกิดอุบัติเหตุ</span></div><div class="code">FM-SHE-FO-13</div></div>
+<div class="row cols-3"><div class="cell"><div class="fieldname">1. บริษัท <small>Company</small></div>\${check('Main Contractor',p.companyType==='main')} \${check('ผู้รับเหมาช่วง / Sub-Contractor',p.companyType==='sub')}<div class="value">\${fmt(p.companyName)}</div></div>\${box(2,'ชื่อโครงการ','Project Name',p.projectName)}\${box(3,'เลขที่รายงาน','Report No.',r.reportNo)}</div>
+<div class="row cols-2"><div class="cell">\${box(4,'สถานที่เกิดเหตุ','Incident Location',p.location).replace(/^<div class="cell">|<\\/div>$/g,'')}</div><div class="cell">\${box(5,'ฝ่าย / แผนก','Department / Section',p.department).replace(/^<div class="cell">|<\\/div>$/g,'')}</div></div>
+<div class="row cols-2"><div class="cell">\${box(6,'วันที่เกิดเหตุ','Date of Incident',p.incidentDate).replace(/^<div class="cell">|<\\/div>$/g,'')}</div><div class="cell">\${box(7,'เวลาเกิดเหตุ','Time of Incident',p.incidentTime).replace(/^<div class="cell">|<\\/div>$/g,'')}</div></div>
+<div class="classrow"><div class="classcell">\${check('8. การบาดเจ็บ / เจ็บป่วย · Injury / Illness',p.classification?.includes('injury'))}</div><div class="classcell">\${check('9. ทรัพย์สินเสียหาย · Property Damage',p.classification?.includes('property'))}</div><div class="classcell">\${check('10. เหตุการณ์เกือบเกิดอุบัติเหตุ · Nearmiss',p.classification?.includes('nearmiss'))}</div></div>
+<div class="inner-grid"><div class="cell injury-block"><div class="fieldname">8. รายละเอียดการบาดเจ็บ / Injury / Illness</div>\${box('8.1','ชื่อผู้ประสบอุบัติเหตุ','Injured Person Name',p.injury?.personName)}<div class="injury-sub">\${box('8.2','เพศ / Gender','',p.injury?.gender)}\${box('8.3','อายุ / Age','ปี',p.injury?.age)}</div>\${box('8.4','ตำแหน่ง','Position',p.injury?.position)}<div class="injury-sub">\${box('8.5','อายุงาน','ปี / เดือน',(p.injury?.workYears||'')+' / '+(p.injury?.workMonths||''))}\${box('8.6','จำนวนวันที่หยุดงาน','Loss Day Time',p.injury?.lossDays)}</div>\${box('8.7','ส่วนของร่างกายที่ได้รับบาดเจ็บ','Body Part Injured',p.injury?.bodyPart)}<div class="cell" style="border:0;border-top:1px solid #222"><div class="fieldname">8.8 ลักษณะของการบาดเจ็บ <small>Injured Type</small></div>\${(p.injury?.injuryTypes||[]).map(x=>check(x,true)).join(' ')}<div class="tiny">\${fmt(p.injury?.otherType)}</div></div></div>
+<div class="cell prop-block"><div class="fieldname">9. ทรัพย์สินเสียหาย / Property Damage</div>\${box('9.1','ประเภททรัพย์สินที่เสียหาย','Type of Property Damage',p.property?.type)}\${box('9.2','ลักษณะความเสียหาย','Description of Property Damage',p.property?.description)}\${box('9.3','ค่าความเสียหายโดยประมาณ','Estimate Cost - Baht',p.property?.estimatedCost)}</div>
+<div class="cell near-block"><div class="fieldname">10. Nearmiss</div>\${box('10.1','รายละเอียดของเหตุการณ์','Nearmiss Description',p.nearmiss?.description)}\${box('10.2','ค่าเสียหายหากเกิดอุบัติเหตุ','Estimate Cost if Incident Occurred',p.nearmiss?.estimatedCost)}</div></div>
+<div class="row cols-2"><div class="cell"><div class="fieldname">8.9 แหล่ง หรือสิ่งที่ทำให้เกิดการบาดเจ็บ <small>Source of Injury</small></div><div class="value multi">\${fmt(p.injury?.source)}</div></div><div class="cell"><div class="fieldname">8.10 การปฐมพยาบาลเบื้องต้น <small>First Aid</small></div><div class="value multi">\${fmt(p.injury?.firstAid)}</div></div></div>
+<div class="row cols-2"><div class="cell"><div class="fieldname">10. รายละเอียดของการเกิดอุบัติเหตุ <small>Description How the Incident Occurred</small></div><div class="value multi wide-text">\${fmt(p.description)}</div></div><div class="cell"><div class="fieldname">11. ภาพประกอบ <small>Photograph</small></div><div class="photo-box">\${photos||'<span class="tiny muted">ไม่มีภาพประกอบ</span>'}</div></div></div><div class="page-no">Page 1 of 2</div></section>
+<section class="page"><div class="print-header"><div class="logo">REIGNWOOD<br>PARK</div><div class="title"><strong>Accident/Incident or Nearmiss Report</strong><span>รายละเอียดและการสอบสวน / Description &amp; Investigation</span></div><div class="code">\${fmt(r.reportNo)}</div></div>
+<div class="row"><div class="cell"><div class="fieldname">12. การดำเนินการแก้ไขเบื้องต้น <small>Immediately Corrective Action</small></div><div class="value multi" style="min-height:24mm">\${fmt(p.immediateCorrectiveAction)}</div></div></div>
+<div class="signature-row"><div class="cell">\${box(13,'ผู้รายงาน','Reported By',p.reportedBy)}<div class="tiny">วันที่ / Date: \${fmt(p.reportedDate)}</div></div><div class="cell">\${box(14,'หัวหน้างาน','Supervisor',p.supervisor)}<div class="tiny">วันที่ / Date: \${fmt(p.supervisorDate)}</div></div></div>
+<div class="row"><div class="cell"><b>14. ความจำเป็นในการสอบสวน / Investigation Requirement</b><div>\${check('จำเป็น / Necessary',p.investigationRequired==='necessary')} \${check('ไม่จำเป็น / Not Necessary',p.investigationRequired==='not-necessary')}</div></div></div>
+<div class="bar">15. สาเหตุเบื้องต้นของการเกิดอุบัติเหตุ / Basic Causes of Accident / Incident</div><div class="causes">\${['Failure to communicate / misunderstanding','Inadequate warning sign or safety device','Failure to follow rules or established procedures','Improper manual handling','Failure to properly use personal protective equipment','Poor housekeeping','Failure to properly use tools or equipments','Inadequate or improper guards','Lack of skill','A narrow working area','Others'].map(x=>check(x,(p.basicCauses||[]).includes(x))).join('')}<div class="tiny">ระบุอื่น ๆ / Others: \${fmt(p.otherCause)}</div></div>
+<div class="bar">16. การแก้ไขและป้องกัน / Corrective and Preventive Action</div><table class="staff-table"><thead><tr><th style="width:9%">ลำดับที่<br>No.</th><th style="width:43%">การแก้ไขและป้องกัน<br>Corrective and Preventive</th><th style="width:20%">ผู้รับผิดชอบ<br>Response by</th><th style="width:14%">กำหนดเสร็จ<br>Target Date</th><th style="width:14%">วันที่เสร็จ<br>Completion Date</th></tr></thead><tbody>\${Array.from({length:5},(_,i)=>{const a=s.correctiveActions?.[i]||{};return \`<tr><td>\${i+1}</td><td>\${fmt(a.action)}</td><td>\${fmt(a.responsible)}</td><td>\${fmt(a.targetDate)}</td><td>\${fmt(a.completionDate)}</td></tr>\`}).join('')}</tbody></table>
+<div class="bar">17. ทีมสอบสวน / Investigation Team</div><div class="team">\${Array.from({length:4},(_,i)=>\`<div class="cell"><b>17.\${i+1}</b><div class="value">\${fmt(s.investigationTeam?.[i])}</div><div class="tiny">( ................................ )</div></div>\`).join('')}</div>
+<div class="row cols-2"><div class="cell"><b>18. วันที่สอบสวน / Investigation Date</b><div class="value">\${fmt(s.investigationDate)}</div></div><div class="cell"><b>19. เวลา / Investigation Time</b><div class="value">\${fmt(s.investigationTime)}</div></div></div>
+<div class="bar">19. ความคิดเห็น หรือข้อเสนอแนะจากผู้จัดการโครงการ / Recommendation or Suggestion from Site Manager</div><div class="manager">\${fmt(s.managerRecommendation)}</div><div class="page-no">Page 2 of 2</div></section></body></html>\`;const w=window.open('','_blank');if(!w){Swal.fire({icon:'warning',title:'เบราว์เซอร์บล็อกหน้าต่างพิมพ์',text:'กรุณาอนุญาต Pop-up สำหรับเว็บไซต์นี้แล้วลองอีกครั้ง'});return;}w.document.open();w.document.write(printHtml);w.document.close();const ready=()=>{const imgs=Array.from(w.document.images);Promise.all(imgs.map(img=>img.complete?Promise.resolve():new Promise(resolve=>{img.onload=resolve;img.onerror=resolve;}))).then(()=>Promise.resolve(w.document.fonts?.ready)).then(()=>w.setTimeout(()=>{w.focus();w.print();},300));};w.addEventListener('load',ready,{once:true});w.setTimeout(()=>{if(w.document.readyState==='complete')ready();},900);}
+$('logoutBtn').addEventListener('click',async()=>{const result=await Swal.fire({icon:'question',title:'ออกจากระบบ?',showCancelButton:true,confirmButtonText:'ออกจากระบบ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#17634d'});if(!result.isConfirmed)return;try{await api('/api/logout',{method:'POST'});}catch{}location.href='/dashboard';});
+$('closeDetail').addEventListener('click',()=>{$('detailBackdrop').classList.remove('open');document.body.style.overflow='';currentReport=null;});$('detailBackdrop').addEventListener('click',e=>{if(e.target===$('detailBackdrop'))$('closeDetail').click();});
+$('saveBtn').addEventListener('click',async()=>{if(!currentReport)return;const btn=$('saveBtn');btn.disabled=true;try{await api('/api/admin/reports/'+encodeURIComponent(currentReport.id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({staff:collectStaff(),status:document.getElementById('statusSelect')?.value||currentReport.status})});await Swal.fire({icon:'success',title:'บันทึกข้อมูลเรียบร้อย',confirmButtonColor:'#17634d'});const d=await api('/api/admin/reports/'+encodeURIComponent(currentReport.id));currentReport=d.report;renderDetail();loadReports();}catch(e){Swal.fire({icon:'error',title:'บันทึกไม่สำเร็จ',text:e.message,confirmButtonColor:'#17634d'});}finally{btn.disabled=false;}});
+$('printBtn').addEventListener('click',printDocument);document.querySelectorAll('.tab').forEach(tab=>tab.addEventListener('click',()=>{currentStatus=tab.dataset.status;document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t===tab));loadReports();}));$('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(loadReports,280);});
+loadReports();
+</script></body></html>`;
+}
+
+async function routeRequest(request, env) {
+  const url = new URL(request.url);
+  const path = url.pathname;
+  if (request.method === "GET" && path === "/") return responseHtml(publicPage());
+  if (request.method === "GET" && path === "/dashboard") {
+    const session = await readSession(request, env);
+    return responseHtml(session ? dashboardPage() : loginPage());
+  }
+  if (request.method === "GET" && path === "/api/health") {
+    const result = await env.DB.prepare("SELECT 1 AS ok").first();
+    return responseJson({ status: result?.ok === 1 ? "ok" : "degraded", service: APP_NAME, database: Boolean(result?.ok), uploads: Boolean(env.UPLOADS) });
+  }
+  if (request.method === "POST" && path === "/api/login") return handleLogin(request, env);
+  if (request.method === "POST" && path === "/api/reports") return handleCreateReport(request, env);
+  if (request.method === "POST" && path === "/api/logout") {
+    if (!sameOrigin(request)) return responseJson({ error: "คำขอไม่ถูกต้อง" }, 403);
+    return responseJson({ success: true }, 200, { "Set-Cookie": `${COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=0` });
+  }
+  if (path.startsWith("/api/admin/")) {
+    const session = await readSession(request, env);
+    if (!session) return responseJson({ error: "กรุณาเข้าสู่ระบบเจ้าหน้าที่" }, 401);
+    if (request.method === "GET" && path === "/api/admin/reports") return handleListReports(request, env);
+    const photoMatch = path.match(/^\/api\/admin\/photos\/([0-9a-f-]{36})$/i);
+    if (request.method === "GET" && photoMatch) return handlePhoto(photoMatch[1], env);
+    const reportMatch = path.match(/^\/api\/admin\/reports\/([0-9a-f-]{36})$/i);
+    if (reportMatch && request.method === "GET") return handleGetReport(reportMatch[1], env);
+    if (reportMatch && request.method === "PATCH") return handleUpdateReport(request, reportMatch[1], env);
+  }
+  return responseJson({ error: "ไม่พบหน้าที่ต้องการ" }, 404);
+}
+
+export default {
+  async fetch(request, env) {
+    try {
+      return await routeRequest(request, env);
+    } catch (error) {
+      console.error("RESRA request error:", errorMessage(error));
+      const path = new URL(request.url).pathname;
+      if (path.startsWith("/api/")) return responseJson({ error: "ระบบขัดข้องชั่วคราว กรุณาลองใหม่อีกครั้ง" }, 500);
+      return new Response("Internal Server Error", { status: 500, headers: SECURITY_HEADERS });
+    }
+  }
+};
