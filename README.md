@@ -43,4 +43,6 @@ The public form follows FM-SHE-FO-13 items 1–15. Items 16–19 are editable on
 
 ## Tests
 
-`npm run check` validates Worker syntax. `npm test` executes the isolated Worker smoke tests. The browser print check in `tests/browser-print.py` uses Chromium/Playwright available in the development environment.
+- `npm run check` validates Worker syntax.
+- `npm test` runs the Worker smoke tests (30 assertions) against isolated D1/R2 fakes.
+- `npm run test:print` checks the two-page A4 print layout with Chromium and Playwright. Python Playwright and Chromium must be installed in the environment.
