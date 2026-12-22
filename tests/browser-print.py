@@ -1,0 +1,57 @@
+from pathlib import Path
+import json
+from playwright.sync_api import sync_playwright
+
+html = Path(__file__).with_name('dashboard-page.html').read_text()
+html = html.replace('<head>', '<head><base href="https://resrs.mywebapp.website/">', 1)
+report_id = '6fc05a44-5b8e-414d-a5da-480fff7dbbb7'
+report = {
+    'id': report_id,
+    'reportNo': 'RESRA-20261222-ABC123',
+    'status': 'reviewing',
+    'payload': {
+        'companyType':'main','companyName':'Test Company','projectName':'Test Project','location':'Zone A','department':'Safety',
+        'incidentDate':'2026-12-22','incidentTime':'10:30','classification':['nearmiss'],
+        'injury':{},'property':{},'nearmiss':{'description':'A sample near miss event with a clear narrative.','estimatedCost':'10000'},
+        'description':'Worker noticed a loose handrail at the stair landing and stopped access to the area.','immediateCorrectiveAction':'Area isolated and supervisor informed.',
+        'reportedBy':'QA Tester','reportedDate':'2026-12-22','supervisor':'Site Supervisor','supervisorDate':'2026-12-22',
+        'investigationRequired':'necessary','basicCauses':['Failure to follow rules or established procedures'],'otherCause':''
+    },
+    'staff': {
+        'correctiveActions':[{'action':'Repair and secure the handrail','responsible':'Maintenance','targetDate':'2026-12-24','completionDate':'2026-12-23'}],
+        'investigationTeam':['QA Tester','Safety Manager','',''],'investigationDate':'2026-12-22','investigationTime':'11:00','managerRecommendation':'Conduct weekly checks.'
+    },
+    'attachments':[], 'createdAt':'2026-12-22T10:35:00.000Z','updatedAt':'2026-12-22T12:00:00.000Z'
+}
+with sync_playwright() as p:
+    browser = p.chromium.launch(executable_path='/usr/bin/chromium', headless=True, args=['--no-sandbox'])
+    context = browser.new_context(accept_downloads=True)
+    page = context.new_page()
+    page.route('https://cdnjs.cloudflare.com/**', lambda route: route.abort())
+    page.route('https://cdn.jsdelivr.net/**', lambda route: route.abort())
+    def handle(route):
+        url=route.request.url
+        if '/api/admin/reports?' in url:
+            route.fulfill(status=200, content_type='application/json', body=json.dumps({'reports':[{
+                'id':report_id,'reportNo':report['reportNo'],'status':report['status'],'payload':report['payload'],'createdAt':report['createdAt'],'updatedAt':report['updatedAt']
+            }], 'total':1, 'summary':{'total':1,'new':0,'reviewing':1,'closed':0}}))
+        elif f'/api/admin/reports/{report_id}' in url:
+            route.fulfill(status=200, content_type='application/json', body=json.dumps({'report':report}))
+        else:
+            route.fulfill(status=404, content_type='application/json', body='{}')
+    page.route('https://resrs.mywebapp.website/api/**', handle)
+    page.set_content(html, wait_until='domcontentloaded')
+    page.wait_for_selector('#reportRows tr[data-id]')
+    page.locator(f'#reportRows tr[data-id="{report_id}"]').click()
+    page.wait_for_selector('#detailBackdrop.open')
+    with page.expect_popup() as popup_info:
+        page.locator('#printBtn').click()
+    popup=popup_info.value
+    popup.wait_for_load_state('load')
+    popup.wait_for_selector('.page')
+    pages=popup.locator('.page').count()
+    assert pages == 2, f'Expected 2 print pages, got {pages}'
+    pdf_path=str(Path(__file__).with_name('print-preview.pdf'))
+    popup.pdf(path=pdf_path, format='A4', print_background=True, prefer_css_page_size=True)
+    print(json.dumps({'ok':True,'print_pages':pages,'pdf':pdf_path,'page_1_text':popup.locator('.page').nth(0).inner_text()[:180], 'page_2_text':popup.locator('.page').nth(1).inner_text()[:180]},ensure_ascii=False,indent=2))
+    browser.close()
