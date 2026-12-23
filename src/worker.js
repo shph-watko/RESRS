@@ -76,7 +76,7 @@ async function verifyPassword(password, encodedHash) {
     const parts = encodedHash.split("$");
     if (parts.length !== 4 || parts[0] !== "pbkdf2") return false;
     const iterations = Number(parts[1]);
-    if (!Number.isInteger(iterations) || iterations < 100000 || iterations > 1000000) return false;
+    if (!Number.isInteger(iterations) || iterations !== 100000) return false;
     const salt = fromBase64Url(parts[2]);
     const expected = fromBase64Url(parts[3]);
     const material = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]);
