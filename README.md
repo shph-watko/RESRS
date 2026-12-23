@@ -39,10 +39,10 @@ For a new environment, create the secrets with `npx wrangler secret put ADMIN_PA
 
 ## Form and print
 
-The public form follows FM-SHE-FO-13 items 1–15. Items 16–19 are editable only from the staff dashboard. Staff can print a two-page A4 report containing the incident data and staff investigation details.
+The public form follows FM-SHE-FO-13 items 1–15. Items 16–19 are editable only from the staff dashboard. Staff can print a structured A4 incident report. All attached photos (up to 10, within the 12 MB total upload limit) are grouped together at the top of page 2; investigation content continues below or onto following pages when required.
 
 ## Tests
 
 - `npm run check` validates Worker syntax.
 - `npm test` runs Worker smoke tests against isolated D1/R2 fakes, including D1-backed staff authentication.
-- `npm run test:print` checks the two-page A4 print layout with Chromium and Playwright. Python Playwright and Chromium must be installed in the environment.
+- `npm run test:print` checks the A4 print layout and verifies that all three test photos appear together on page 2. Python Playwright and Chromium must be installed in the environment.
