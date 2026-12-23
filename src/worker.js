@@ -236,7 +236,7 @@ async function handleLogin(request, env) {
   if (!sameOrigin(request)) return responseJson({ error: "คำขอไม่ถูกต้อง" }, 403);
   let body;
   try { body = await request.json(); } catch { return responseJson({ error: "ข้อมูลเข้าสู่ระบบไม่ถูกต้อง" }, 400); }
-  if (!env.SESSION_SECRET || !env.ADMIN_PASSWORD_HASH) return responseJson({ error: "ระบบเข้าสู่ระบบยังไม่ได้ตั้งค่าความปลอดภัย" }, 503);
+  if (!env.SESSION_SECRET) return responseJson({ error: "ระบบเข้าสู่ระบบยังไม่ได้ตั้งค่าความปลอดภัย" }, 503);
   const password = cleanString(body.password, 100);
   const remember = body.remember === true;
   if (!password) return responseJson({ error: "กรุณากรอกรหัสเข้าใช้งาน" }, 400);
@@ -244,7 +244,12 @@ async function handleLogin(request, env) {
   const ipHash = base64Url(await hmac(ip, env.SESSION_SECRET));
   await env.DB.prepare("DELETE FROM login_attempts WHERE window_start < ?").bind(Math.floor(Date.now() / 1000) - 3600).run();
   const windowStart = Math.floor(Date.now() / (LOGIN_WINDOW_SECONDS * 1000)) * LOGIN_WINDOW_SECONDS;
-  const valid = await verifyPassword(password, env.ADMIN_PASSWORD_HASH || "");
+  const authRow = await env.DB.prepare(
+    "SELECT password_hash FROM staff_auth WHERE username = ?"
+  ).bind("admin").first();
+  const configuredPasswordHash = authRow?.password_hash || env.ADMIN_PASSWORD_HASH || "";
+  if (!configuredPasswordHash) return responseJson({ error: "ยังไม่ได้ตั้งค่ารหัสเจ้าหน้าที่ กรุณาติดต่อผู้ดูแลระบบ" }, 503);
+  const valid = await verifyPassword(password, configuredPasswordHash);
   if (!valid) {
     await env.DB.prepare(
       "INSERT INTO login_attempts (ip_hash, window_start, attempts) VALUES (?, ?, 1) ON CONFLICT(ip_hash, window_start) DO UPDATE SET attempts = attempts + 1"
