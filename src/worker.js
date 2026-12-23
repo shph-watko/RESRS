@@ -3,7 +3,7 @@ const COOKIE_NAME = "RESRS_SESSION";
 const REMEMBER_SECONDS = 60 * 60 * 24 * 30;
 const SESSION_SECONDS = 60 * 60 * 8;
 const LOGIN_WINDOW_SECONDS = 15 * 60;
-const MAX_PHOTOS = 3;
+const MAX_PHOTOS = 10;
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -511,7 +511,7 @@ ${["Slip/Fall|ลื่น / หกล้ม","Bump/Hit|กระแทก / ช
 </div></section>
 <section class="card"><div class="card-head"><span class="step">03</span><h2>รายละเอียดและการดำเนินการ <span class="en">Description &amp; Immediate Action</span></h2></div><div class="card-body"><div class="grid">
 <div class="field wide"><label>10. รายละเอียดของการเกิดอุบัติเหตุ <span class="en">Description How the Incident Occurred</span></label><textarea class="control" id="description" required style="min-height:130px" placeholder="อธิบายลำดับเหตุการณ์ สภาพแวดล้อม และข้อมูลที่เกี่ยวข้อง"></textarea></div>
-<div class="field wide"><label>11. ภาพประกอบ <span class="en">Photograph</span></label><div class="upload"><i class="fa-solid fa-cloud-arrow-up"></i><p>เลือกภาพถ่ายประกอบเหตุการณ์ (สูงสุด 3 รูป, JPG / PNG / WEBP, รูปละไม่เกิน 5 MB)</p><input class="control" type="file" id="photos" accept="image/jpeg,image/png,image/webp" multiple style="max-width:460px;margin:8px auto 0"><div class="file-list" id="fileList"></div></div></div>
+<div class="field wide"><label>11. ภาพประกอบ <span class="en">Photograph</span></label><div class="upload"><i class="fa-solid fa-cloud-arrow-up"></i><p>เลือกภาพถ่ายประกอบเหตุการณ์ (สูงสุด 10 รูป, JPG / PNG / WEBP, รูปละไม่เกิน 5 MB, รวมไม่เกิน 12 MB)</p><input class="control" type="file" id="photos" accept="image/jpeg,image/png,image/webp" multiple style="max-width:460px;margin:8px auto 0"><div class="file-list" id="fileList"></div></div></div>
 <div class="field wide"><label>12. การดำเนินการแก้ไขเบื้องต้น <span class="en">Immediately Corrective Action</span></label><textarea class="control" id="immediateAction"></textarea></div>
 <div class="field"><label>13. ผู้รายงาน <span class="en">Reported By</span> <b class="req">*</b></label><input class="control" id="reportedBy" required></div>
 <div class="field"><label>วันที่ <span class="en">Date</span></label><input class="control" type="date" id="reportedDate"></div>
@@ -532,7 +532,7 @@ const value=id=>byId(id)?.value?.trim()||'';
 function togglePanels(){byId('injuryPanel').classList.toggle('hidden',!checked('classification').includes('injury'));byId('propertyPanel').classList.toggle('hidden',!checked('classification').includes('property'));byId('nearmissPanel').classList.toggle('hidden',!checked('classification').includes('nearmiss'));}
 document.querySelectorAll('input[name="classification"]').forEach(el=>el.addEventListener('change',togglePanels));
 byId('photos').addEventListener('change',()=>{const files=Array.from(byId('photos').files||[]);byId('fileList').innerHTML=files.map(f=>'<span class="file-pill"><i class="fa-regular fa-image"></i> '+f.name.replace(/[<>]/g,'')+'</span>').join('');});
-form.addEventListener('submit',async e=>{e.preventDefault();if(!form.reportValidity())return;if(!checked('classification').length){await Swal.fire({icon:'warning',title:'กรุณาเลือกประเภทเหตุการณ์',text:'เลือกอย่างน้อยหนึ่งรายการจากข้อ 8–10'});return;}const photos=Array.from(byId('photos').files||[]);if(photos.length>3||photos.some(f=>f.size>5*1024*1024||!['image/jpeg','image/png','image/webp'].includes(f.type))){await Swal.fire({icon:'warning',title:'ไฟล์ภาพไม่ถูกต้อง',text:'แนบได้สูงสุด 3 รูป รองรับ JPG, PNG หรือ WEBP ขนาดไม่เกิน 5 MB ต่อรูป'});return;}
+form.addEventListener('submit',async e=>{e.preventDefault();if(!form.reportValidity())return;if(!checked('classification').length){await Swal.fire({icon:'warning',title:'กรุณาเลือกประเภทเหตุการณ์',text:'เลือกอย่างน้อยหนึ่งรายการจากข้อ 8–10'});return;}const photos=Array.from(byId('photos').files||[]);if(photos.length>10||photos.some(f=>f.size>5*1024*1024||!['image/jpeg','image/png','image/webp'].includes(f.type))){await Swal.fire({icon:'warning',title:'ไฟล์ภาพไม่ถูกต้อง',text:'แนบได้สูงสุด 10 รูป รองรับ JPG, PNG หรือ WEBP ขนาดไม่เกิน 5 MB ต่อรูป และรวมไม่เกิน 12 MB'});return;}
 const payload={companyType:document.querySelector('input[name="companyType"]:checked')?.value||'',companyName:value('companyName'),projectName:value('projectName'),location:value('location'),department:value('department'),incidentDate:value('incidentDate'),incidentTime:value('incidentTime'),classification:checked('classification'),injury:{personName:value('injuryName'),gender:value('gender'),age:value('age'),position:value('position'),workYears:value('workYears'),workMonths:value('workMonths'),lossDays:value('lossDays'),bodyPart:value('bodyPart'),injuryTypes:checked('injuryTypes'),otherType:value('injuryOther'),source:value('source'),firstAid:value('firstAid')},property:{type:value('propertyType'),description:value('propertyDescription'),estimatedCost:value('propertyCost')},nearmiss:{description:value('nearDescription'),estimatedCost:value('nearCost')},description:value('description'),immediateCorrectiveAction:value('immediateAction'),reportedBy:value('reportedBy'),reportedDate:value('reportedDate'),supervisor:value('supervisor'),supervisorDate:value('supervisorDate'),investigationRequired:document.querySelector('input[name="investigationRequired"]:checked')?.value||'',basicCauses:checked('basicCauses'),otherCause:value('otherCause')};
 const fd=new FormData();fd.append('payload',JSON.stringify(payload));photos.forEach(f=>fd.append('photos',f));const btn=byId('submitBtn');btn.disabled=true;btn.innerHTML='<i class="fa-solid fa-spinner fa-spin"></i> กำลังส่งรายงาน';
 try{const res=await fetch('/api/reports',{method:'POST',body:fd});const data=await res.json();if(!res.ok)throw new Error(data.error||'ไม่สามารถส่งรายงานได้');await Swal.fire({icon:'success',title:'ส่งรายงานสำเร็จ',html:'เลขที่รายงานของคุณคือ<br><strong style="font-size:24px;color:#17634d">'+data.reportNo+'</strong><br><span style="color:#6b7c80">โปรดบันทึกเลขที่รายงานนี้ไว้สำหรับอ้างอิง</span>',confirmButtonText:'รับทราบ',confirmButtonColor:'#17634d'});form.reset();togglePanels();byId('fileList').innerHTML='';window.scrollTo({top:0,behavior:'smooth'});}catch(err){await Swal.fire({icon:'error',title:'ส่งรายงานไม่สำเร็จ',text:err.message||'กรุณาลองใหม่อีกครั้ง',confirmButtonColor:'#17634d'});}finally{btn.disabled=false;btn.innerHTML='<i class="fa-solid fa-paper-plane"></i> ส่งรายงานเหตุการณ์';}});
@@ -565,28 +565,166 @@ function staffForm(staff,status){const actions=Array.isArray(staff.correctiveAct
 async function openReport(id){try{const d=await api('/api/admin/reports/'+encodeURIComponent(id));currentReport=d.report;renderDetail();$('detailBackdrop').classList.add('open');document.body.style.overflow='hidden';}catch(e){Swal.fire({icon:'error',title:'เปิดรายงานไม่ได้',text:e.message,confirmButtonColor:'#17634d'});}}
 function renderDetail(){const r=currentReport,p=r.payload,s=r.staff||{};$('detailTitle').textContent=r.reportNo;$('detailSubtitle').textContent='สร้างเมื่อ '+(r.createdAt||'').replace('T',' ').slice(0,16);const items=[detailItem('1. บริษัท / Company',(p.companyType==='sub'?'Sub-Contractor · ':'Main Contractor · ')+p.companyName),detailItem('2. ชื่อโครงการ / Project Name',p.projectName),detailItem('4. สถานที่เกิดเหตุ / Incident Location',p.location),detailItem('5. ฝ่าย / แผนก / Department',p.department),detailItem('6. วันที่เกิดเหตุ / Date',p.incidentDate),detailItem('7. เวลาเกิดเหตุ / Time',p.incidentTime),detailItem('ประเภทเหตุการณ์',classificationLabel(p.classification))];let html=sectionHtml('ข้อมูลทั่วไป / General Information',items);if(p.classification?.includes('injury')){const i=p.injury||{};html+=sectionHtml('8. การบาดเจ็บ / เจ็บป่วย · Injury / Illness',[detailItem('8.1 ผู้ประสบเหตุ',i.personName),detailItem('8.2 เพศ / อายุ',(i.gender||'')+' '+(i.age||'')),detailItem('8.4 ตำแหน่ง',i.position),detailItem('8.5 อายุงาน',(i.workYears||'0')+' ปี '+(i.workMonths||'0')+' เดือน'),detailItem('8.6 วันที่หยุดงาน',i.lossDays),detailItem('8.7 ส่วนของร่างกาย',i.bodyPart),detailItem('8.8 ลักษณะการบาดเจ็บ',(i.injuryTypes||[]).join(', ')+(i.otherType?' · '+i.otherType:'')),detailItem('8.9 แหล่งที่ทำให้บาดเจ็บ',i.source),detailItem('8.10 การปฐมพยาบาล',i.firstAid)]);}if(p.classification?.includes('property')){const x=p.property||{};html+=sectionHtml('9. ทรัพย์สินเสียหาย · Property Damage',[detailItem('9.1 ประเภททรัพย์สิน',x.type),detailItem('9.2 ลักษณะความเสียหาย',x.description),detailItem('9.3 ค่าความเสียหาย (บาท)',x.estimatedCost)]);}if(p.classification?.includes('nearmiss')){const x=p.nearmiss||{};html+=sectionHtml('10. เหตุการณ์เกือบเกิดอุบัติเหตุ · Nearmiss',[detailItem('10.1 รายละเอียด',x.description),detailItem('10.2 ค่าเสียหายหากเกิดอุบัติเหตุ',x.estimatedCost)]);}html+=sectionHtml('รายละเอียดและการดำเนินการ',[detailItem('10. รายละเอียดการเกิดเหตุ',p.description),detailItem('12. การแก้ไขเบื้องต้น',p.immediateCorrectiveAction),detailItem('13. ผู้รายงาน / วันที่',(p.reportedBy||'')+' · '+(p.reportedDate||'')),detailItem('14. หัวหน้างาน / วันที่',(p.supervisor||'')+' · '+(p.supervisorDate||'')),detailItem('14. การสอบสวน',p.investigationRequired==='necessary'?'จำเป็น / Necessary':p.investigationRequired==='not-necessary'?'ไม่จำเป็น / Not Necessary':'–'),detailItem('15. สาเหตุเบื้องต้น',(p.basicCauses||[]).join(', ')+(p.otherCause?' · '+p.otherCause:''))]);if(r.attachments?.length){html+=\`<div class="detail-section"><h3>11. ภาพประกอบ / Photograph</h3><div class="attachment-grid">\${r.attachments.map(a=>\`<div class="attachment"><img src="/api/admin/photos/\${encodeURIComponent(a.id)}" alt="ภาพประกอบ"><span>\${esc(a.filename)}</span></div>\`).join('')}</div></div>\`;}html+=staffForm(s,r.status);$('detailContent').innerHTML=html;}
 function collectStaff(){const actions=[];for(let i=0;i<5;i++){const get=key=>document.querySelector('[data-action="'+key+'"][data-index="'+i+'"]')?.value?.trim()||'';actions.push({action:get('action'),responsible:get('responsible'),targetDate:get('targetDate'),completionDate:get('completionDate')});}return {correctiveActions:actions,investigationTeam:Array.from({length:4},(_,i)=>document.querySelector('[data-team="'+i+'"]').value.trim()),investigationDate:$('staffInvestigationDate').value,investigationTime:$('staffInvestigationTime').value,managerRecommendation:$('managerRecommendation').value.trim()};}
-function printDocument(){if(!currentReport)return;const r=currentReport,p=r.payload,s=r.staff||{};const fmt=v=>esc(v||'');const box=(n,th,en,v)=>\`<div class="cell"><div class="fieldname"><b>\${n}. \${th}</b><small>\${en}</small></div><div class="value">\${fmt(v)}</div></div>\`;const check=(text,yes)=>\`<span class="check">\${yes?'☑':'□'} \${esc(text)}</span>\`;const photos=(r.attachments||[]).map(a=>\`<img src="/api/admin/photos/\${encodeURIComponent(a.id)}">\`).join('');const printHtml=\`<!doctype html><html lang="th"><head><meta charset="utf-8"><title>\${fmt(r.reportNo)} - Accident Report</title><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css"><style>${FONT_CSS}
-@page{size:A4 portrait;margin:8mm}*{box-sizing:border-box}body{font-family:THSarabunPSK,'Sarabun',sans-serif;color:#111;font-size:12pt;margin:0;line-height:1.16}.page{width:194mm;min-height:280mm;position:relative;page-break-after:always;padding:0}.page:last-child{page-break-after:auto}.print-header{display:grid;grid-template-columns:42mm 1fr 37mm;border:1px solid #222;min-height:22mm}.logo{border-right:1px solid #222;display:flex;align-items:center;padding:4mm;font-family:Arial,sans-serif;font-weight:bold;color:#245b45;font-size:11pt}.title{border-right:1px solid #222;text-align:center;padding:2mm 3mm;display:flex;flex-direction:column;justify-content:center}.title strong{font-family:Georgia,serif;font-size:12pt}.title span{font-size:12pt;margin-top:2mm}.code{text-align:center;display:flex;align-items:center;justify-content:center;font-weight:bold;font-size:11pt}.row{display:grid;border-left:1px solid #222;border-right:1px solid #222;border-bottom:1px solid #222}.cols-3{grid-template-columns:1.15fr 1fr .8fr}.cols-2{grid-template-columns:1.4fr 1fr}.cols-3equal{grid-template-columns:repeat(3,1fr)}.cell{border-right:1px solid #222;min-height:16mm;padding:2mm 2.4mm;position:relative}.cell:last-child{border-right:0}.fieldname{font-weight:bold;font-size:11pt}.fieldname small{display:block;font-size:9.5pt;font-weight:normal}.value{min-height:6mm;border-bottom:1px dotted #aaa;margin-top:2mm;padding:0 1mm;font-size:12pt;white-space:pre-wrap;overflow-wrap:anywhere}.value.multi{min-height:16mm}.bar{background:#e8e8e8;border:1px solid #222;border-top:0;padding:1mm 2.5mm;font-weight:bold;font-size:10pt}.classrow{display:grid;grid-template-columns:1.35fr 1fr 1fr;border-left:1px solid #222;border-right:1px solid #222;border-bottom:1px solid #222}.classcell{padding:2mm;border-right:1px solid #222}.classcell:last-child{border-right:0}.classcell .fieldname{text-align:center}.check{display:inline-block;margin:1mm 3mm 0 0;font-size:10pt}.inner-grid{display:grid;grid-template-columns:1.2fr 1fr 1fr}.inner-grid .cell{min-height:19mm}.injury-block{grid-column:1;grid-row:1 / span 5}.prop-block{grid-column:2;grid-row:1 / span 3}.near-block{grid-column:3;grid-row:1 / span 5}.injury-sub{display:grid;grid-template-columns:1fr 1fr}.injury-sub .cell{min-height:15mm}.photo-box{min-height:42mm;display:flex;gap:3mm;flex-wrap:wrap;align-items:flex-start;padding:2mm}.photo-box img{max-width:48%;max-height:55mm;object-fit:contain;border:1px solid #ccc}.wide-text{min-height:28mm}.line-cell{min-height:12mm}.signature-row{display:grid;grid-template-columns:1fr 1fr;border-left:1px solid #222;border-right:1px solid #222;border-bottom:1px solid #222}.signature-row .cell{min-height:15mm}.causes{display:grid;grid-template-columns:1fr 1fr;border:1px solid #222;border-top:0;padding:2mm 4mm;gap:1mm 6mm}.causes .check{display:block;margin:0}.staff-table{width:100%;border-collapse:collapse;font-size:10pt}.staff-table th,.staff-table td{border:1px solid #222;padding:1.5mm;text-align:center;vertical-align:middle}.staff-table th{font-weight:bold}.staff-table td{text-align:left;height:12mm}.team{display:grid;grid-template-columns:repeat(4,1fr);border-left:1px solid #222;border-right:1px solid #222;border-bottom:1px solid #222}.team .cell{text-align:center;height:18mm}.manager{border:1px solid #222;border-top:0;min-height:28mm;padding:2mm}.page-no{text-align:center;font-size:10pt;margin-top:2mm}.tiny{font-size:9pt;color:#333}.bold{font-weight:bold}.muted{color:#444}@media screen{body{background:#ddd;padding:10mm}.page{background:#fff;margin:0 auto 10mm;padding:0;box-shadow:0 4px 25px #999}}@media print{body{padding:0}.page{zoom:.85;width:228.24mm;min-height:323mm}.page-no{position:absolute;bottom:0;left:0;right:0;margin:0}.page:last-child{break-after:auto}}
+
+function printDocument(){
+  if(!currentReport)return;
+  const r=currentReport,p=r.payload||{},s=r.staff||{};
+  const fmt=v=>esc(v===null||v===undefined||v===''?'—':String(v));
+  const field=(label,value,cls='')=>\`<div class="field \${cls}"><div class="field-label">\${label}</div><div class="field-value">\${fmt(value)}</div></div>\`;
+  const check=(label,yes)=>\`<span class="check">\${yes?'☑':'□'} \${esc(label)}</span>\`;
+  const section=(title,content,cls='')=>\`<section class="section \${cls}"><div class="section-title">\${title}</div>\${content}</section>\`;
+  const attachments=Array.isArray(r.attachments)?r.attachments:[];
+  const photos=attachments.map((a,index)=>\`<figure class="photo-item"><img src="/api/admin/photos/\${encodeURIComponent(a.id)}" alt="ภาพประกอบ \${index+1}"><figcaption><b>ภาพที่ \${index+1}</b> · \${fmt(a.filename||'ภาพประกอบ')}</figcaption></figure>\`).join('');
+  const classification=\`<div class="classifications">\${check('บาดเจ็บ / เจ็บป่วย · Injury / Illness',(p.classification||[]).includes('injury'))}\${check('ทรัพย์สินเสียหาย · Property Damage',(p.classification||[]).includes('property'))}\${check('เหตุการณ์เกือบเกิดอุบัติเหตุ · Nearmiss',(p.classification||[]).includes('nearmiss'))}</div>\`;
+  const injury=p.classification?.includes('injury')?section('8. รายละเอียดการบาดเจ็บ / เจ็บป่วย · Injury / Illness',\`<div class="field-grid three">\${field('8.1 ผู้ประสบเหตุ / Injured Person',p.injury?.personName)}\${field('8.2 เพศ / Gender',p.injury?.gender)}\${field('8.3 อายุ / Age',p.injury?.age?p.injury.age+' ปี':'')}\${field('8.4 ตำแหน่ง / Position',p.injury?.position)}\${field('8.5 อายุงาน / Work Experience',(p.injury?.workYears||'0')+' ปี '+(p.injury?.workMonths||'0')+' เดือน')}\${field('8.6 วันหยุดงาน / Loss Days',p.injury?.lossDays)}\${field('8.7 ส่วนของร่างกาย / Body Part',p.injury?.bodyPart,'span-3')}\${field('8.8 ลักษณะการบาดเจ็บ / Injury Type',[...(p.injury?.injuryTypes||[]),p.injury?.otherType].filter(Boolean).join(', '),'span-3')}\${field('8.9 แหล่งที่ทำให้บาดเจ็บ / Source of Injury',p.injury?.source,'span-3')}\${field('8.10 การปฐมพยาบาล / First Aid',p.injury?.firstAid,'span-3')}</div>\`,'keep-together'):'';
+  const property=p.classification?.includes('property')?section('9. ทรัพย์สินเสียหาย / Property Damage',\`<div class="field-stack">\${field('9.1 ประเภททรัพย์สิน / Type',p.property?.type)}\${field('9.2 ลักษณะความเสียหาย / Description',p.property?.description,'text-block')}\${field('9.3 มูลค่าความเสียหาย / Estimated Cost (Baht)',p.property?.estimatedCost)}</div>\`,'keep-together'):'';
+  const nearmiss=p.classification?.includes('nearmiss')?section('10. เหตุการณ์เกือบเกิดอุบัติเหตุ / Nearmiss',\`<div class="field-stack">\${field('10.1 รายละเอียด / Description',p.nearmiss?.description,'text-block')}\${field('10.2 มูลค่าความเสียหายหากเกิดเหตุ / Estimated Cost',p.nearmiss?.estimatedCost)}</div>\`,'keep-together'):'';
+  const sideSections=[property,nearmiss].filter(Boolean);
+  const sideContent=sideSections.length>1?'<div class="grid two">'+sideSections.join('')+'</div>':sideSections.join('');
+  const actions=Array.isArray(s.correctiveActions)?s.correctiveActions.filter(a=>a&&(a.action||a.responsible||a.targetDate||a.completionDate)):[];
+  const actionRows=(actions.length?actions:Array.from({length:3},()=>({}))).map((a,i)=>\`<tr><td class="center">\${i+1}</td><td>\${fmt(a.action)}</td><td>\${fmt(a.responsible)}</td><td class="center">\${fmt(a.targetDate)}</td><td class="center">\${fmt(a.completionDate)}</td></tr>\`).join('');
+  const teamCards=Array.from({length:4},(_,i)=>'<div class="team-card"><b>ผู้สอบสวน '+(i+1)+'</b><span>'+fmt((s.investigationTeam||[])[i])+'</span></div>').join('');
+  const photoContent=photos?'<div class="photo-grid">'+photos+'</div>':'<div class="photo-empty">ไม่มีภาพประกอบแนบมากับรายงานนี้ / No photos attached.</div>';
+  const printHtml=\`<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>\${fmt(r.reportNo)} - Accident Report</title><style>@@FONT_CSS
+@page{size:A4 portrait;margin:8mm}
+*{box-sizing:border-box}
+html,body{margin:0;padding:0;color:#182b2b;font-family:THSarabunPSK,'Sarabun',Tahoma,sans-serif;font-size:11pt;line-height:1.22;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+body{background:#eef1ef}
+.page{width:194mm;min-height:281mm;margin:0 auto 8mm;padding:0;position:relative;background:#fff;page-break-after:always;break-after:page}
+.page:last-child{page-break-after:auto;break-after:auto}
+.print-header{display:grid;grid-template-columns:34mm 1fr 31mm;border:1px solid #304c43;min-height:20mm;margin-bottom:3mm}
+.logo{display:flex;align-items:center;justify-content:center;border-right:1px solid #304c43;padding:2mm;text-align:center;font-family:Arial,sans-serif;font-weight:700;font-size:10pt;line-height:1.15;color:#17634d}
+.title{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:2mm 3mm}
+.title strong{font-size:13pt;font-family:Georgia,serif;line-height:1.1}
+.title span{font-size:10pt;margin-top:1mm}
+.code{display:flex;align-items:center;justify-content:center;border-left:1px solid #304c43;text-align:center;padding:1mm;font-size:9pt;font-weight:700}
+.grid{display:grid;gap:2mm;margin-bottom:2mm}
+.grid.three{grid-template-columns:1.1fr 1.2fr .9fr}
+.grid.two{grid-template-columns:1fr 1fr}
+.field{border:1px solid #c9d5d0;border-radius:1.2mm;padding:1.7mm 2.1mm;min-width:0;break-inside:avoid;background:#fff}
+.field-label{font-size:9.5pt;font-weight:700;color:#31594b;line-height:1.15;margin-bottom:1mm}
+.field-value{font-size:11pt;min-height:5mm;white-space:pre-wrap;overflow-wrap:anywhere}
+.span-2{grid-column:span 2}
+.span-3{grid-column:span 3}
+.class-panel{border:1px solid #c9d5d0;border-radius:1.2mm;padding:1.5mm 2mm;margin-bottom:2mm}
+.class-title{font-size:9.5pt;font-weight:700;color:#31594b;margin-bottom:1mm}
+.classifications{display:flex;gap:2mm;justify-content:space-between;flex-wrap:wrap}
+.check{font-size:9.5pt;display:inline-block;margin-right:2mm}
+.section{margin:2mm 0}
+.section-title{background:#eaf2ee;border-left:1.1mm solid #17634d;padding:1.3mm 2.2mm;font-size:10pt;font-weight:700;color:#173f32;margin-bottom:1.5mm;break-after:avoid}
+.field-grid{display:grid;gap:1.5mm}
+.field-grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}
+.field-stack{display:grid;gap:1.5mm}
+.text-block .field-value{min-height:15mm}
+.narrative-grid{display:grid;grid-template-columns:1fr 1fr;gap:2mm;margin-top:2mm}
+.narrative-grid .field-value{min-height:21mm}
+.keep-together{break-inside:avoid;page-break-inside:avoid}
+.signature-grid{display:grid;grid-template-columns:1fr 1fr;gap:2mm;margin-top:2mm}
+.signature-grid .field-value{min-height:6mm}
+.page-label{text-align:center;font-size:9pt;color:#60716b;padding:1mm 0;border-top:1px solid #dae3df;margin-top:3mm}
+.photo-section{margin:0 0 3mm;break-inside:avoid;page-break-inside:avoid}
+.photo-summary{font-size:9pt;color:#52665e;margin:-.5mm 0 1.5mm}
+.photo-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2mm}
+.photo-item{margin:0;border:1px solid #c9d5d0;border-radius:1mm;padding:1.5mm;min-width:0;break-inside:avoid;page-break-inside:avoid}
+.photo-item img{display:block;width:100%;height:34mm;object-fit:contain;background:#f7f9f8}
+.photo-item figcaption{font-size:9pt;text-align:center;overflow-wrap:anywhere;margin-top:1mm;color:#334b41}
+.photo-empty{border:1px dashed #aabbb3;padding:7mm;text-align:center;color:#718179;font-size:10pt}
+.invest-grid{display:grid;grid-template-columns:1fr 1.35fr;gap:2mm}
+.requirement{border:1px solid #c9d5d0;border-radius:1mm;padding:2mm}
+.requirement strong{display:block;font-size:9.5pt;margin-bottom:1mm;color:#31594b}
+.causes{display:grid;grid-template-columns:1fr 1fr;gap:1mm 2mm;border:1px solid #c9d5d0;border-radius:1mm;padding:2mm}
+.causes .check{display:block;margin:0;font-size:8.8pt}
+.other-cause{grid-column:span 2;font-size:9pt;margin-top:1mm}
+.staff-table{width:100%;border-collapse:collapse;table-layout:fixed;font-size:9pt}
+.staff-table th,.staff-table td{border:1px solid #aebeb6;padding:1.3mm 1.5mm;vertical-align:middle;overflow-wrap:anywhere}
+.staff-table th{background:#eaf2ee;text-align:center;font-weight:700;color:#214c3b}
+.staff-table td{height:9mm}
+.staff-table .center{text-align:center}
+.team-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:1.5mm}
+.team-card{border:1px solid #c9d5d0;border-radius:1mm;padding:1.5mm;text-align:center;min-height:13mm}
+.team-card b{display:block;font-size:9pt;color:#31594b}
+.team-card span{font-size:10pt;overflow-wrap:anywhere}
+.manager-note{border:1px solid #c9d5d0;border-radius:1mm;padding:2mm;min-height:18mm;white-space:pre-wrap;overflow-wrap:anywhere}
+@media screen{body{padding:8mm 0}.page{box-shadow:0 2mm 8mm rgba(0,0,0,.13)}}
+@media print{html,body{background:#fff}.page{margin:0;box-shadow:none;width:auto;min-height:281mm}.page-label{position:static}.photo-item img{max-height:34mm}}
 </style></head><body>
-<section class="page"><div class="print-header"><div class="logo">REIGNWOOD<br>PARK</div><div class="title"><strong>Accident/Incident or Nearmiss Report</strong><span>รายงานการเกิดอุบัติเหตุ/อุบัติการณ์ หรือเหตุการณ์เกือบเกิดอุบัติเหตุ</span></div><div class="code">FM-SHE-FO-13</div></div>
-<div class="row cols-3"><div class="cell"><div class="fieldname">1. บริษัท <small>Company</small></div>\${check('Main Contractor',p.companyType==='main')} \${check('ผู้รับเหมาช่วง / Sub-Contractor',p.companyType==='sub')}<div class="value">\${fmt(p.companyName)}</div></div>\${box(2,'ชื่อโครงการ','Project Name',p.projectName)}\${box(3,'เลขที่รายงาน','Report No.',r.reportNo)}</div>
-<div class="row cols-2"><div class="cell">\${box(4,'สถานที่เกิดเหตุ','Incident Location',p.location).replace(/^<div class="cell">|<\\/div>$/g,'')}</div><div class="cell">\${box(5,'ฝ่าย / แผนก','Department / Section',p.department).replace(/^<div class="cell">|<\\/div>$/g,'')}</div></div>
-<div class="row cols-2"><div class="cell">\${box(6,'วันที่เกิดเหตุ','Date of Incident',p.incidentDate).replace(/^<div class="cell">|<\\/div>$/g,'')}</div><div class="cell">\${box(7,'เวลาเกิดเหตุ','Time of Incident',p.incidentTime).replace(/^<div class="cell">|<\\/div>$/g,'')}</div></div>
-<div class="classrow"><div class="classcell">\${check('8. การบาดเจ็บ / เจ็บป่วย · Injury / Illness',p.classification?.includes('injury'))}</div><div class="classcell">\${check('9. ทรัพย์สินเสียหาย · Property Damage',p.classification?.includes('property'))}</div><div class="classcell">\${check('10. เหตุการณ์เกือบเกิดอุบัติเหตุ · Nearmiss',p.classification?.includes('nearmiss'))}</div></div>
-<div class="inner-grid"><div class="cell injury-block"><div class="fieldname">8. รายละเอียดการบาดเจ็บ / Injury / Illness</div>\${box('8.1','ชื่อผู้ประสบอุบัติเหตุ','Injured Person Name',p.injury?.personName)}<div class="injury-sub">\${box('8.2','เพศ / Gender','',p.injury?.gender)}\${box('8.3','อายุ / Age','ปี',p.injury?.age)}</div>\${box('8.4','ตำแหน่ง','Position',p.injury?.position)}<div class="injury-sub">\${box('8.5','อายุงาน','ปี / เดือน',(p.injury?.workYears||'')+' / '+(p.injury?.workMonths||''))}\${box('8.6','จำนวนวันที่หยุดงาน','Loss Day Time',p.injury?.lossDays)}</div>\${box('8.7','ส่วนของร่างกายที่ได้รับบาดเจ็บ','Body Part Injured',p.injury?.bodyPart)}<div class="cell" style="border:0;border-top:1px solid #222"><div class="fieldname">8.8 ลักษณะของการบาดเจ็บ <small>Injured Type</small></div>\${(p.injury?.injuryTypes||[]).map(x=>check(x,true)).join(' ')}<div class="tiny">\${fmt(p.injury?.otherType)}</div></div></div>
-<div class="cell prop-block"><div class="fieldname">9. ทรัพย์สินเสียหาย / Property Damage</div>\${box('9.1','ประเภททรัพย์สินที่เสียหาย','Type of Property Damage',p.property?.type)}\${box('9.2','ลักษณะความเสียหาย','Description of Property Damage',p.property?.description)}\${box('9.3','ค่าความเสียหายโดยประมาณ','Estimate Cost - Baht',p.property?.estimatedCost)}</div>
-<div class="cell near-block"><div class="fieldname">10. Nearmiss</div>\${box('10.1','รายละเอียดของเหตุการณ์','Nearmiss Description',p.nearmiss?.description)}\${box('10.2','ค่าเสียหายหากเกิดอุบัติเหตุ','Estimate Cost if Incident Occurred',p.nearmiss?.estimatedCost)}</div></div>
-<div class="row cols-2"><div class="cell"><div class="fieldname">8.9 แหล่ง หรือสิ่งที่ทำให้เกิดการบาดเจ็บ <small>Source of Injury</small></div><div class="value multi">\${fmt(p.injury?.source)}</div></div><div class="cell"><div class="fieldname">8.10 การปฐมพยาบาลเบื้องต้น <small>First Aid</small></div><div class="value multi">\${fmt(p.injury?.firstAid)}</div></div></div>
-<div class="row cols-2"><div class="cell"><div class="fieldname">10. รายละเอียดของการเกิดอุบัติเหตุ <small>Description How the Incident Occurred</small></div><div class="value multi wide-text">\${fmt(p.description)}</div></div><div class="cell"><div class="fieldname">11. ภาพประกอบ <small>Photograph</small></div><div class="photo-box">\${photos||'<span class="tiny muted">ไม่มีภาพประกอบ</span>'}</div></div></div><div class="page-no">Page 1 of 2</div></section>
-<section class="page"><div class="print-header"><div class="logo">REIGNWOOD<br>PARK</div><div class="title"><strong>Accident/Incident or Nearmiss Report</strong><span>รายละเอียดและการสอบสวน / Description &amp; Investigation</span></div><div class="code">\${fmt(r.reportNo)}</div></div>
-<div class="row"><div class="cell"><div class="fieldname">12. การดำเนินการแก้ไขเบื้องต้น <small>Immediately Corrective Action</small></div><div class="value multi" style="min-height:24mm">\${fmt(p.immediateCorrectiveAction)}</div></div></div>
-<div class="signature-row"><div class="cell">\${box(13,'ผู้รายงาน','Reported By',p.reportedBy)}<div class="tiny">วันที่ / Date: \${fmt(p.reportedDate)}</div></div><div class="cell">\${box(14,'หัวหน้างาน','Supervisor',p.supervisor)}<div class="tiny">วันที่ / Date: \${fmt(p.supervisorDate)}</div></div></div>
-<div class="row"><div class="cell"><b>14. ความจำเป็นในการสอบสวน / Investigation Requirement</b><div>\${check('จำเป็น / Necessary',p.investigationRequired==='necessary')} \${check('ไม่จำเป็น / Not Necessary',p.investigationRequired==='not-necessary')}</div></div></div>
-<div class="bar">15. สาเหตุเบื้องต้นของการเกิดอุบัติเหตุ / Basic Causes of Accident / Incident</div><div class="causes">\${['Failure to communicate / misunderstanding','Inadequate warning sign or safety device','Failure to follow rules or established procedures','Improper manual handling','Failure to properly use personal protective equipment','Poor housekeeping','Failure to properly use tools or equipments','Inadequate or improper guards','Lack of skill','A narrow working area','Others'].map(x=>check(x,(p.basicCauses||[]).includes(x))).join('')}<div class="tiny">ระบุอื่น ๆ / Others: \${fmt(p.otherCause)}</div></div>
-<div class="bar">16. การแก้ไขและป้องกัน / Corrective and Preventive Action</div><table class="staff-table"><thead><tr><th style="width:9%">ลำดับที่<br>No.</th><th style="width:43%">การแก้ไขและป้องกัน<br>Corrective and Preventive</th><th style="width:20%">ผู้รับผิดชอบ<br>Response by</th><th style="width:14%">กำหนดเสร็จ<br>Target Date</th><th style="width:14%">วันที่เสร็จ<br>Completion Date</th></tr></thead><tbody>\${Array.from({length:5},(_,i)=>{const a=s.correctiveActions?.[i]||{};return \`<tr><td>\${i+1}</td><td>\${fmt(a.action)}</td><td>\${fmt(a.responsible)}</td><td>\${fmt(a.targetDate)}</td><td>\${fmt(a.completionDate)}</td></tr>\`}).join('')}</tbody></table>
-<div class="bar">17. ทีมสอบสวน / Investigation Team</div><div class="team">\${Array.from({length:4},(_,i)=>\`<div class="cell"><b>17.\${i+1}</b><div class="value">\${fmt(s.investigationTeam?.[i])}</div><div class="tiny">( ................................ )</div></div>\`).join('')}</div>
-<div class="row cols-2"><div class="cell"><b>18. วันที่สอบสวน / Investigation Date</b><div class="value">\${fmt(s.investigationDate)}</div></div><div class="cell"><b>19. เวลา / Investigation Time</b><div class="value">\${fmt(s.investigationTime)}</div></div></div>
-<div class="bar">19. ความคิดเห็น หรือข้อเสนอแนะจากผู้จัดการโครงการ / Recommendation or Suggestion from Site Manager</div><div class="manager">\${fmt(s.managerRecommendation)}</div><div class="page-no">Page 2 of 2</div></section></body></html>\`;const w=window.open('','_blank');if(!w){Swal.fire({icon:'warning',title:'เบราว์เซอร์บล็อกหน้าต่างพิมพ์',text:'กรุณาอนุญาต Pop-up สำหรับเว็บไซต์นี้แล้วลองอีกครั้ง'});return;}w.document.open();w.document.write(printHtml);w.document.close();const ready=()=>{const imgs=Array.from(w.document.images);Promise.all(imgs.map(img=>img.complete?Promise.resolve():new Promise(resolve=>{img.onload=resolve;img.onerror=resolve;}))).then(()=>Promise.resolve(w.document.fonts?.ready)).then(()=>w.setTimeout(()=>{w.focus();w.print();},300));};w.addEventListener('load',ready,{once:true});w.setTimeout(()=>{if(w.document.readyState==='complete')ready();},900);}
+<section class="page">
+  <div class="print-header"><div class="logo">REIGNWOOD<br>PARK</div><div class="title"><strong>Accident / Incident or Nearmiss Report</strong><span>รายงานการเกิดอุบัติเหตุ / อุบัติการณ์ หรือเหตุการณ์เกือบเกิดอุบัติเหตุ</span></div><div class="code">FM-SHE-FO-13</div></div>
+  <div class="grid three">
+    \${field('1. บริษัท / Company',(p.companyType==='sub'?'Sub-Contractor · ':'Main Contractor · ')+(p.companyName||''))}
+    \${field('2. ชื่อโครงการ / Project Name',p.projectName)}
+    \${field('3. เลขที่รายงาน / Report No.',r.reportNo)}
+  </div>
+  <div class="grid two">
+    \${field('4. สถานที่เกิดเหตุ / Incident Location',p.location)}
+    \${field('5. ฝ่าย / แผนก / Department',p.department)}
+  </div>
+  <div class="grid two">
+    \${field('6. วันที่เกิดเหตุ / Incident Date',p.incidentDate)}
+    \${field('7. เวลาเกิดเหตุ / Incident Time',p.incidentTime)}
+  </div>
+  <div class="class-panel"><div class="class-title">ประเภทเหตุการณ์ / Incident Classification</div>\${classification}</div>
+  \${injury}
+  \${sideContent}
+  <div class="narrative-grid">
+    \${field('10. รายละเอียดการเกิดเหตุ / Description of Incident',p.description,'text-block')}
+    \${field('12. การแก้ไขเบื้องต้น / Immediate Corrective Action',p.immediateCorrectiveAction,'text-block')}
+  </div>
+  <div class="signature-grid">
+    \${field('13. ผู้รายงาน / Reported By',p.reportedBy)}
+    \${field('14. หัวหน้างาน / Supervisor',p.supervisor)}
+    \${field('วันที่ผู้รายงาน / Reported Date',p.reportedDate)}
+    \${field('วันที่หัวหน้างาน / Supervisor Date',p.supervisorDate)}
+  </div>
+  <div class="page-label">RESRA · Page 1</div>
+</section>
+<section class="page">
+  <div class="print-header"><div class="logo">REIGNWOOD<br>PARK</div><div class="title"><strong>Investigation, Corrective Action &amp; Evidence</strong><span>การสอบสวน การแก้ไขป้องกัน และภาพประกอบ</span></div><div class="code">\${fmt(r.reportNo)}</div></div>
+  <section class="section photo-section">
+    <div class="section-title">ภาพประกอบเหตุการณ์ / Photographic Evidence (\${attachments.length} รูป)</div>
+    <div class="photo-summary">แสดงภาพประกอบทั้งหมดที่แนบมากับรายงานนี้ / All uploaded report photos are shown below.</div>
+    \${photoContent}
+  </section>
+  <section class="section">
+    <div class="section-title">15. การสอบสวน / Investigation</div>
+    <div class="invest-grid">
+      <div class="requirement"><strong>ความจำเป็นในการสอบสวน / Investigation Requirement</strong>\${check('จำเป็น / Necessary',p.investigationRequired==='necessary')}<br>\${check('ไม่จำเป็น / Not Necessary',p.investigationRequired==='not-necessary')}</div>
+      <div class="causes">\${['Failure to communicate / misunderstanding','Inadequate warning sign or safety device','Failure to follow rules or established procedures','Improper manual handling','Failure to properly use personal protective equipment','Poor housekeeping','Failure to properly use tools or equipments','Inadequate or improper guards','Lack of skill','A narrow working area','Others'].map(x=>check(x,(p.basicCauses||[]).includes(x))).join('')}<div class="other-cause">ระบุสาเหตุอื่น ๆ / Others: \${fmt(p.otherCause)}</div></div>
+    </div>
+  </section>
+  <section class="section">
+    <div class="section-title">16. การแก้ไขและป้องกัน / Corrective and Preventive Actions</div>
+    <table class="staff-table"><thead><tr><th style="width:7%">No.</th><th style="width:43%">การแก้ไขและป้องกัน / Action</th><th style="width:20%">ผู้รับผิดชอบ / Responsible</th><th style="width:15%">กำหนดเสร็จ / Target</th><th style="width:15%">วันที่เสร็จ / Completed</th></tr></thead><tbody>\${actionRows}</tbody></table>
+  </section>
+  <section class="section keep-together">
+    <div class="section-title">17. ทีมสอบสวน / Investigation Team</div>
+    <div class="team-grid">\${teamCards}</div>
+  </section>
+  <div class="grid two">
+    \${field('18. วันที่สอบสวน / Investigation Date',s.investigationDate)}
+    \${field('19. เวลา / Investigation Time',s.investigationTime)}
+  </div>
+  <section class="section">
+    <div class="section-title">20. ข้อเสนอแนะจากผู้จัดการโครงการ / Site Manager Recommendation</div>
+    <div class="manager-note">\${fmt(s.managerRecommendation)}</div>
+  </section>
+  <div class="page-label">RESRA · Page 2</div>
+</section></body></html>\`;
+  const w=window.open('','_blank');
+  if(!w){Swal.fire({icon:'warning',title:'เบราว์เซอร์บล็อกหน้าต่างพิมพ์',text:'กรุณาอนุญาต Pop-up สำหรับเว็บไซต์นี้แล้วลองอีกครั้ง'});return;}
+  w.document.open();w.document.write(printHtml);w.document.close();
+  let printStarted=false;
+  const ready=async()=>{
+    if(printStarted)return;
+    printStarted=true;
+    const imgs=Array.from(w.document.images);
+    await Promise.all(imgs.map(img=>img.decode().catch(()=>{img.classList.add('image-error');})));
+    if(w.document.fonts?.ready)await w.document.fonts.ready;
+    w.setTimeout(()=>{w.focus();w.print();},250);
+  };
+  w.addEventListener('load',()=>{ready().catch(()=>w.print());},{once:true});
+  w.setTimeout(()=>{if(w.document.readyState==='complete')ready().catch(()=>w.print());},1200);
+}
 $('logoutBtn').addEventListener('click',async()=>{const result=await Swal.fire({icon:'question',title:'ออกจากระบบ?',showCancelButton:true,confirmButtonText:'ออกจากระบบ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#17634d'});if(!result.isConfirmed)return;try{await api('/api/logout',{method:'POST'});}catch{}location.href='/dashboard';});
 $('closeDetail').addEventListener('click',()=>{$('detailBackdrop').classList.remove('open');document.body.style.overflow='';currentReport=null;});$('detailBackdrop').addEventListener('click',e=>{if(e.target===$('detailBackdrop'))$('closeDetail').click();});
 $('saveBtn').addEventListener('click',async()=>{if(!currentReport)return;const btn=$('saveBtn');btn.disabled=true;try{await api('/api/admin/reports/'+encodeURIComponent(currentReport.id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({staff:collectStaff(),status:document.getElementById('statusSelect')?.value||currentReport.status})});await Swal.fire({icon:'success',title:'บันทึกข้อมูลเรียบร้อย',confirmButtonColor:'#17634d'});const d=await api('/api/admin/reports/'+encodeURIComponent(currentReport.id));currentReport=d.report;renderDetail();loadReports();}catch(e){Swal.fire({icon:'error',title:'บันทึกไม่สำเร็จ',text:e.message,confirmButtonColor:'#17634d'});}finally{btn.disabled=false;}});
