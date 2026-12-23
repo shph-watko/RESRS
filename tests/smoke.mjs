@@ -124,6 +124,8 @@ const publicPage = await request('/');
 eq(publicPage.response.status, 200);
 match(publicPage.body, /ส่งรายงานเหตุการณ์/);
 match(publicPage.body, /name="classification"/);
+match(publicPage.body, /สูงสุด 10 รูป/);
+match(publicPage.body, /photos.length>10/);
 writeFileSync(new URL('./public-page.html', import.meta.url), publicPage.body);
 const loginPage = await request('/dashboard');
 match(loginPage.body, /เข้าสู่ระบบเจ้าหน้าที่/);
