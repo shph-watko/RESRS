@@ -567,7 +567,7 @@ function renderDetail(){const r=currentReport,p=r.payload,s=r.staff||{};$('detai
 function collectStaff(){const actions=[];for(let i=0;i<5;i++){const get=key=>document.querySelector('[data-action="'+key+'"][data-index="'+i+'"]')?.value?.trim()||'';actions.push({action:get('action'),responsible:get('responsible'),targetDate:get('targetDate'),completionDate:get('completionDate')});}return {correctiveActions:actions,investigationTeam:Array.from({length:4},(_,i)=>document.querySelector('[data-team="'+i+'"]').value.trim()),investigationDate:$('staffInvestigationDate').value,investigationTime:$('staffInvestigationTime').value,managerRecommendation:$('managerRecommendation').value.trim()};}
 
 function printDocument(){
-  if(!currentReport)return;
+  if(!currentReport){Swal.fire({icon:'warning',title:'ยังไม่ได้เลือกรายงาน',text:'กรุณาปิดหน้าต่างนี้แล้วเปิดรายงานที่ต้องการพิมพ์อีกครั้ง'});return;}
   const r=currentReport,p=r.payload||{},s=r.staff||{};
   const safe=v=>esc(v===undefined||v===null||v===''?'':String(v));
   const line=v=>'<div class="entry">'+safe(v)+'</div>';
@@ -634,7 +634,7 @@ function printDocument(){
   if(!target){
     frame=document.createElement('iframe');
     frame.setAttribute('aria-hidden','true');
-    frame.style.cssText='position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none;background:#fff';
+    frame.style.cssText='position:fixed;inset:0;width:100vw;height:100vh;border:0;z-index:2147483647;background:#fff';
     document.body.appendChild(frame);
     target=frame.contentWindow;
   }
@@ -670,7 +670,7 @@ function printDocument(){
       if(frame){
         const cleanup=()=>setTimeout(()=>frame&&frame.remove(),1000);
         target.addEventListener('afterprint',cleanup,{once:true});
-        setTimeout(cleanup,60000);
+        setTimeout(cleanup,120000);
       }
     }catch(error){
       if(frame)frame.remove();
