@@ -23,14 +23,14 @@ npm run deploy
 ```
 
 The production Worker expects two secrets (already provisioned for the production service):
-- `ADMIN_PASSWORD_HASH`: PBKDF2-SHA-256 encoded hash.
+- `ADMIN_PASSWORD_HASH`: PBKDF2-SHA-256 fallback hash for migration/bootstrap. The active admin hash is stored in D1 table `staff_auth`.
 - `SESSION_SECRET`: high-entropy signing secret.
 
 For a new environment, create the secrets with `npx wrangler secret put ADMIN_PASSWORD_HASH` and `npx wrangler secret put SESSION_SECRET`.
 
 ## Security
 
-- Password verification is server-side using PBKDF2-SHA-256; plaintext credentials are not embedded in the public page.
+- Password verification is server-side using PBKDF2-SHA-256. The active hash is stored in D1 `staff_auth`; plaintext credentials are never stored.
 - Signed staff cookies are HttpOnly, Secure and SameSite=Strict.
 - Failed login attempts are recorded for operational visibility, but there is no automatic lockout. Use a strong password and limit dashboard access to trusted staff.
 - Public report input is validated server-side.
@@ -44,5 +44,5 @@ The public form follows FM-SHE-FO-13 items 1–15. Items 16–19 are editable on
 ## Tests
 
 - `npm run check` validates Worker syntax.
-- `npm test` runs the Worker smoke tests (38 assertions) against isolated D1/R2 fakes.
+- `npm test` runs Worker smoke tests against isolated D1/R2 fakes, including D1-backed staff authentication.
 - `npm run test:print` checks the two-page A4 print layout with Chromium and Playwright. Python Playwright and Chromium must be installed in the environment.
