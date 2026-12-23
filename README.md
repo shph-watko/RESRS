@@ -32,7 +32,7 @@ For a new environment, create the secrets with `npx wrangler secret put ADMIN_PA
 
 - Password verification is server-side using PBKDF2-SHA-256; plaintext credentials are not embedded in the public page.
 - Signed staff cookies are HttpOnly, Secure and SameSite=Strict.
-- Login attempts are rate-limited.
+- Failed login attempts are recorded for operational visibility, but there is no automatic lockout. Use a strong password and limit dashboard access to trusted staff.
 - Public report input is validated server-side.
 - Photos are stored in a private R2 bucket and only delivered to authenticated staff.
 - Staff-only data (items 16–19) is stored separately from public report fields.
@@ -44,5 +44,5 @@ The public form follows FM-SHE-FO-13 items 1–15. Items 16–19 are editable on
 ## Tests
 
 - `npm run check` validates Worker syntax.
-- `npm test` runs the Worker smoke tests (30 assertions) against isolated D1/R2 fakes.
+- `npm test` runs the Worker smoke tests (38 assertions) against isolated D1/R2 fakes.
 - `npm run test:print` checks the two-page A4 print layout with Chromium and Playwright. Python Playwright and Chromium must be installed in the environment.
