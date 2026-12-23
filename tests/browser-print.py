@@ -1,5 +1,6 @@
 from pathlib import Path
 import json
+import base64
 from playwright.sync_api import sync_playwright
 
 html = Path(__file__).with_name('dashboard-page.html').read_text()
@@ -21,7 +22,11 @@ report = {
         'correctiveActions':[{'action':'Repair and secure the handrail','responsible':'Maintenance','targetDate':'2026-12-24','completionDate':'2026-12-23'}],
         'investigationTeam':['QA Tester','Safety Manager','',''],'investigationDate':'2026-12-22','investigationTime':'11:00','managerRecommendation':'Conduct weekly checks.'
     },
-    'attachments':[], 'createdAt':'2026-12-22T10:35:00.000Z','updatedAt':'2026-12-22T12:00:00.000Z'
+    'attachments':[
+        {'id':'00000000-0000-4000-8000-000000000001','filename':'evidence-1.png'},
+        {'id':'00000000-0000-4000-8000-000000000002','filename':'evidence-2.png'},
+        {'id':'00000000-0000-4000-8000-000000000003','filename':'evidence-3.png'}
+    ], 'createdAt':'2026-12-22T10:35:00.000Z','updatedAt':'2026-12-22T12:00:00.000Z'
 }
 with sync_playwright() as p:
     browser = p.chromium.launch(executable_path='/usr/bin/chromium', headless=True, args=['--no-sandbox'])
@@ -37,6 +42,9 @@ with sync_playwright() as p:
             }], 'total':1, 'summary':{'total':1,'new':0,'reviewing':1,'closed':0}}))
         elif f'/api/admin/reports/{report_id}' in url:
             route.fulfill(status=200, content_type='application/json', body=json.dumps({'report':report}))
+        elif '/api/admin/photos/' in url:
+            pixel = base64.b64decode('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/u9sAAAAASUVORK5CYII=')
+            route.fulfill(status=200, content_type='image/png', body=pixel)
         else:
             route.fulfill(status=404, content_type='application/json', body='{}')
     page.route('https://resrs.mywebapp.website/api/**', handle)
@@ -50,8 +58,12 @@ with sync_playwright() as p:
     popup.wait_for_load_state('load')
     popup.wait_for_selector('.page')
     pages=popup.locator('.page').count()
-    assert pages == 2, f'Expected 2 print pages, got {pages}'
+    assert pages == 2, f'Expected 2 print pages for three sample photos, got {pages}'
+    popup.wait_for_function("Array.from(document.images).every(img => img.complete && img.naturalWidth > 0)")
+    assert popup.locator('.page').nth(0).locator('img').count() == 0, 'Photos must not appear on page 1'
+    assert popup.locator('.page').nth(1).locator('.photo-item img').count() == 3, 'All three attached photos must appear on page 2'
+    assert popup.locator('.page').nth(1).locator('figcaption').count() == 3, 'Each photo must have a caption'
     pdf_path=str(Path(__file__).with_name('print-preview.pdf'))
     popup.pdf(path=pdf_path, format='A4', print_background=True, prefer_css_page_size=True)
-    print(json.dumps({'ok':True,'print_pages':pages,'pdf':pdf_path,'page_1_text':popup.locator('.page').nth(0).inner_text()[:180], 'page_2_text':popup.locator('.page').nth(1).inner_text()[:180]},ensure_ascii=False,indent=2))
+    print(json.dumps({'ok':True,'print_pages':pages,'pdf':pdf_path,'page_1_text':popup.locator('.page').nth(0).inner_text()[:180], 'page_2_text':popup.locator('.page').nth(1).inner_text()[:180], 'page_2_photos':popup.locator('.page').nth(1).locator('.photo-item').count()},ensure_ascii=False,indent=2))
     browser.close()
