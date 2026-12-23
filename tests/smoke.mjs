@@ -143,6 +143,7 @@ const cookie = login.response.headers.get('Set-Cookie').split(';')[0];
 const dashboard = await request('/dashboard', { headers: { Cookie: cookie } });
 eq(dashboard.response.status, 200);
 match(dashboard.body, /ศูนย์จัดการรายงานอุบัติเหตุ/);
+match(dashboard.body, /id="deleteBtn"/);
 match(dashboard.body, /Page 1 of 2/);
 writeFileSync(new URL('./dashboard-page.html', import.meta.url), dashboard.body);
 for (const [name, html] of [['public', publicPage.body], ['login', loginPage.body], ['dashboard', dashboard.body]]) {
