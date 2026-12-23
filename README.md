@@ -30,7 +30,7 @@ For a new environment, create the secrets with `npx wrangler secret put ADMIN_PA
 
 ## Security
 
-- Password verification is server-side using PBKDF2-SHA-256. The active hash is stored in D1 `staff_auth`; plaintext credentials are never stored.
+- Password verification is server-side using PBKDF2-SHA-256 at 100,000 iterations, the current Cloudflare Workers Web Crypto limit. The active hash is stored in D1 `staff_auth`; plaintext credentials are never stored. For stronger password hashing, move authentication to a managed identity provider.
 - Signed staff cookies are HttpOnly, Secure and SameSite=Strict.
 - Failed login attempts are recorded for operational visibility, but there is no automatic lockout. Use a strong password and limit dashboard access to trusted staff.
 - Public report input is validated server-side.
