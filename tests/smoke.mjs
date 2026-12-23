@@ -14,6 +14,7 @@ class FakeDB {
     this.attachments = new Map();
     this.audits = [];
     this.loginAttempts = new Map();
+    this.staffAuth = new Map();
   }
   prepare(sql) {
     const db = this;
@@ -21,6 +22,10 @@ class FakeDB {
     return {
       bind(...values) { args = values; return this; },
       async first() {
+        if (/SELECT password_hash FROM staff_auth WHERE username = \?/.test(sql)) {
+          const passwordHash = db.staffAuth.get(args[0]);
+          return passwordHash ? { password_hash: passwordHash } : null;
+        }
         if (/SELECT 1 AS ok/.test(sql)) return { ok: 1 };
         if (/SELECT id FROM reports WHERE id = \?/.test(sql)) return db.reports.has(args[0]) ? { id: args[0] } : null;
         if (/SELECT object_key, content_type, filename FROM report_attachments/.test(sql)) return db.attachments.get(args[0]) || null;
@@ -85,6 +90,7 @@ class FakeDB {
 }
 
 const db = new FakeDB();
+db.staffAuth.set('admin', passwordHash);
 const bucket = new Map();
 const env = {
   DB: db,
