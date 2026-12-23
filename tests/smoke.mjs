@@ -46,12 +46,24 @@ class FakeDB {
         if (/SELECT id, report_no, status, payload, staff_data, created_at, updated_at FROM reports/.test(sql)) {
           return { results: [...db.reports.values()].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 100) };
         }
+        if (/SELECT object_key FROM report_attachments WHERE report_id = \\?/.test(sql)) {
+          return { results: [...db.attachments.values()].filter(a => a.report_id === args[0]).map(a => ({ object_key: a.object_key })) };
+        }
         if (/SELECT id, filename, content_type, size_bytes FROM report_attachments/.test(sql)) {
           return { results: [...db.attachments.values()].filter(a => a.report_id === args[0]).map(a => ({ id: a.id, filename: a.filename, content_type: a.content_type, size_bytes: a.size_bytes })) };
         }
         return { results: [] };
       },
       async run() {
+        if (/DELETE FROM report_attachments WHERE report_id = \\?/.test(sql)) {
+          for (const [id, attachment] of db.attachments) if (attachment.report_id === args[0]) db.attachments.delete(id);
+        }
+        if (/DELETE FROM report_audit WHERE report_id = \\?/.test(sql)) {
+          db.audits = db.audits.filter(audit => audit.report_id !== args[0]);
+        }
+        if (/DELETE FROM reports WHERE id = \\?/.test(sql)) {
+          db.reports.delete(args[0]);
+        }
         if (/DELETE FROM login_attempts WHERE window_start/.test(sql)) {
           for (const [key] of db.loginAttempts) if (Number(key.split(':')[1]) < args[0]) db.loginAttempts.delete(key);
         }
@@ -144,6 +156,7 @@ const dashboard = await request('/dashboard', { headers: { Cookie: cookie } });
 eq(dashboard.response.status, 200);
 match(dashboard.body, /ศูนย์จัดการรายงานอุบัติเหตุ/);
 match(dashboard.body, /id="deleteBtn"/);
+match(dashboard.body, /id="deleteBtn"/);
 match(dashboard.body, /Page 1 of 2/);
 writeFileSync(new URL('./dashboard-page.html', import.meta.url), dashboard.body);
 for (const [name, html] of [['public', publicPage.body], ['login', loginPage.body], ['dashboard', dashboard.body]]) {
@@ -195,6 +208,19 @@ eq(updatedDetail.body.report.status, 'reviewing');
 eq(updatedDetail.body.report.staff.correctiveActions[0].action, 'Install warning signs');
 const forbidden = await request('/api/admin/reports');
 eq(forbidden.response.status, 401);
+const forbiddenDelete = await request(`/api/admin/reports/${id}`, { method: 'DELETE' });
+eq(forbiddenDelete.response.status, 401);
+const deleted = await request(`/api/admin/reports/${id}`, { method: 'DELETE', headers: { Cookie: cookie } });
+eq(deleted.response.status, 200, JSON.stringify(deleted.body));
+eq(deleted.body.success, true);
+eq(deleted.body.deletedPhotos, 1);
+eq(deleted.body.cleanupPending, 0);
+eq(db.reports.size, 0);
+eq(db.attachments.size, 0);
+eq(db.audits.length, 0);
+eq(bucket.size, 0);
+const afterDelete = await request(`/api/admin/reports/${id}`, { headers: { Cookie: cookie } });
+eq(afterDelete.response.status, 404);
 const logout = await request('/api/logout', { method: 'POST' });
 eq(logout.response.status, 200);
 console.log(JSON.stringify({ ok: true, assertions, calls, reports: db.reports.size, uploads: bucket.size, audits: db.audits.length }, null, 2));

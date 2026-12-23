@@ -413,6 +413,36 @@ function normalizeStaffData(input) {
   };
 }
 
+async function handleDeleteReport(request, id, env) {
+  if (!sameOrigin(request)) return responseJson({ error: "คำขอไม่ถูกต้อง" }, 403);
+  const report = await env.DB.prepare(
+    "SELECT id, report_no FROM reports WHERE id = ?"
+  ).bind(id).first();
+  if (!report) return responseJson({ error: "ไม่พบรายงานนี้" }, 404);
+
+  const attachments = await env.DB.prepare(
+    "SELECT object_key FROM report_attachments WHERE report_id = ?"
+  ).bind(id).all();
+  const objectKeys = (attachments.results || []).map(row => row.object_key).filter(Boolean);
+
+  await env.DB.batch([
+    env.DB.prepare("DELETE FROM report_attachments WHERE report_id = ?").bind(id),
+    env.DB.prepare("DELETE FROM report_audit WHERE report_id = ?").bind(id),
+    env.DB.prepare("DELETE FROM reports WHERE id = ?").bind(id)
+  ]);
+
+  const cleanup = await Promise.allSettled(objectKeys.map(key => env.UPLOADS.delete(key)));
+  const cleanupPending = cleanup.filter(result => result.status === "rejected").length;
+  if (cleanupPending) console.error("RESRA photo cleanup pending:", cleanupPending, "for", report.report_no);
+
+  return responseJson({
+    success: true,
+    reportNo: report.report_no,
+    deletedPhotos: objectKeys.length - cleanupPending,
+    cleanupPending
+  });
+}
+
 async function handleUpdateReport(request, id, env) {
   if (!sameOrigin(request)) return responseJson({ error: "คำขอไม่ถูกต้อง" }, 403);
   let input;
@@ -550,7 +580,7 @@ function dashboardPage() {
 <section class="stats"><div class="stat"><div class="stat-icon"><i class="fa-solid fa-folder-open"></i></div><div><div class="stat-label">รายงานทั้งหมด</div><div class="stat-value" id="statTotal">–</div></div></div><div class="stat"><div class="stat-icon" style="background:#fff5e4;color:#9a6714"><i class="fa-solid fa-inbox"></i></div><div><div class="stat-label">รายการใหม่</div><div class="stat-value" id="statNew">–</div></div></div><div class="stat"><div class="stat-icon" style="background:#e9f2fb;color:#346c9c"><i class="fa-solid fa-magnifying-glass-chart"></i></div><div><div class="stat-label">อยู่ระหว่างตรวจสอบ</div><div class="stat-value" id="statReviewing">–</div></div></div><div class="stat"><div class="stat-icon" style="background:#eaf5ee;color:#2e7650"><i class="fa-solid fa-circle-check"></i></div><div><div class="stat-label">ปิดรายงานแล้ว</div><div class="stat-value" id="statClosed">–</div></div></div></section>
 <section class="list-card"><div class="list-toolbar"><div class="searchbox"><i class="fa-solid fa-magnifying-glass"></i><input id="search" class="control" placeholder="ค้นหาเลขที่รายงาน โครงการ บริษัท หรือผู้รายงาน"></div><div class="tabs"><button class="tab active" data-status="all">ทั้งหมด</button><button class="tab" data-status="new">รายการใหม่</button><button class="tab" data-status="reviewing">กำลังตรวจสอบ</button><button class="tab" data-status="closed">ปิดแล้ว</button></div></div><div class="table-wrap"><table><thead><tr><th>เลขที่รายงาน</th><th>วันที่เกิดเหตุ</th><th>โครงการ / บริษัท</th><th>ประเภทเหตุการณ์</th><th>ผู้รายงาน</th><th>สถานะ</th><th>วันที่รับแจ้ง</th></tr></thead><tbody id="reportRows"><tr><td colspan="7" class="empty"><i class="fa-solid fa-spinner fa-spin"></i>กำลังโหลดรายงาน...</td></tr></tbody></table></div><div class="muted" id="resultCount" style="padding:10px 16px;border-top:1px solid #edf1ef">–</div></section>
 </main>
-<div class="modal-backdrop" id="detailBackdrop"><section class="detail-modal"><div class="modal-head"><div><h2 id="detailTitle">รายละเอียดรายงาน</h2><div class="muted" id="detailSubtitle"></div></div><button class="modal-close" id="closeDetail"><i class="fa-solid fa-xmark"></i></button></div><div class="modal-content" id="detailContent"></div><div class="modal-actions"><button class="btn btn-light" id="printBtn"><i class="fa-solid fa-file-pdf"></i> พิมพ์ PDF</button><button class="btn btn-primary" id="saveBtn"><i class="fa-solid fa-floppy-disk"></i> บันทึกข้อมูลเจ้าหน้าที่</button></div></section></div>
+<div class="modal-backdrop" id="detailBackdrop"><section class="detail-modal"><div class="modal-head"><div><h2 id="detailTitle">รายละเอียดรายงาน</h2><div class="muted" id="detailSubtitle"></div></div><button class="modal-close" id="closeDetail"><i class="fa-solid fa-xmark"></i></button></div><div class="modal-content" id="detailContent"></div><div class="modal-actions"><button class="btn btn-danger" id="deleteBtn" style="background:#b42318;color:#fff;border:1px solid #b42318"><i class="fa-solid fa-trash"></i> ลบรายงาน</button><button class="btn btn-light" id="printBtn"><i class="fa-solid fa-file-pdf"></i> พิมพ์ PDF</button><button class="btn btn-primary" id="saveBtn"><i class="fa-solid fa-floppy-disk"></i> บันทึกข้อมูลเจ้าหน้าที่</button></div></section></div>
 <script>
 const $=id=>document.getElementById(id);let currentStatus='all',currentReport=null,searchTimer=null;
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -682,6 +712,41 @@ function printDocument(){
 }
 $('logoutBtn').addEventListener('click',async()=>{const result=await Swal.fire({icon:'question',title:'ออกจากระบบ?',showCancelButton:true,confirmButtonText:'ออกจากระบบ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#17634d'});if(!result.isConfirmed)return;try{await api('/api/logout',{method:'POST'});}catch{}location.href='/dashboard';});
 $('closeDetail').addEventListener('click',()=>{$('detailBackdrop').classList.remove('open');document.body.style.overflow='';currentReport=null;});$('detailBackdrop').addEventListener('click',e=>{if(e.target===$('detailBackdrop'))$('closeDetail').click();});
+$('deleteBtn').addEventListener('click',async()=>{
+  if(!currentReport)return;
+  const reportId=currentReport.id;
+  const reportNo=currentReport.reportNo;
+  const confirm=await Swal.fire({
+    icon:'warning',
+    title:'ยืนยันการลบรายงาน?',
+    html:'รายงาน <b>'+esc(reportNo)+'</b> และรูปภาพแนบทั้งหมดจะถูกลบถาวร ไม่สามารถกู้คืนได้',
+    showCancelButton:true,
+    confirmButtonText:'ลบรายงานถาวร',
+    cancelButtonText:'ยกเลิก',
+    confirmButtonColor:'#b42318',
+    focusCancel:true
+  });
+  if(!confirm.isConfirmed)return;
+  const btn=$('deleteBtn');
+  btn.disabled=true;
+  try{
+    const result=await api('/api/admin/reports/'+encodeURIComponent(reportId),{method:'DELETE'});
+    $('detailBackdrop').classList.remove('open');
+    document.body.style.overflow='';
+    currentReport=null;
+    await loadReports();
+    await Swal.fire({
+      icon:'success',
+      title:'ลบรายงานเรียบร้อย',
+      text:'ลบ '+reportNo+' แล้ว'+(result.cleanupPending?' (มีไฟล์ภาพบางรายการรอทำความสะอาด)':''),
+      confirmButtonColor:'#17634d'
+    });
+  }catch(error){
+    Swal.fire({icon:'error',title:'ลบรายงานไม่สำเร็จ',text:error.message,confirmButtonColor:'#17634d'});
+  }finally{
+    btn.disabled=false;
+  }
+});
 $('saveBtn').addEventListener('click',async()=>{if(!currentReport)return;const btn=$('saveBtn');btn.disabled=true;try{await api('/api/admin/reports/'+encodeURIComponent(currentReport.id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({staff:collectStaff(),status:document.getElementById('statusSelect')?.value||currentReport.status})});await Swal.fire({icon:'success',title:'บันทึกข้อมูลเรียบร้อย',confirmButtonColor:'#17634d'});const d=await api('/api/admin/reports/'+encodeURIComponent(currentReport.id));currentReport=d.report;renderDetail();loadReports();}catch(e){Swal.fire({icon:'error',title:'บันทึกไม่สำเร็จ',text:e.message,confirmButtonColor:'#17634d'});}finally{btn.disabled=false;}});
 $('printBtn').addEventListener('click',()=>{try{printDocument();}catch(error){Swal.fire({icon:'error',title:'เกิดข้อผิดพลาดขณะสร้าง PDF',text:String(error&&error.message||error)});}});document.querySelectorAll('.tab').forEach(tab=>tab.addEventListener('click',()=>{currentStatus=tab.dataset.status;document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t===tab));loadReports();}));$('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(loadReports,280);});
 loadReports();
@@ -715,6 +780,7 @@ async function routeRequest(request, env) {
     const reportMatch = path.match(/^\/api\/admin\/reports\/([0-9a-f-]{36})$/i);
     if (reportMatch && request.method === "GET") return handleGetReport(reportMatch[1], env);
     if (reportMatch && request.method === "PATCH") return handleUpdateReport(request, reportMatch[1], env);
+    if (reportMatch && request.method === "DELETE") return handleDeleteReport(request, reportMatch[1], env);
   }
   return responseJson({ error: "ไม่พบหน้าที่ต้องการ" }, 404);
 }
