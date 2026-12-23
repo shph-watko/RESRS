@@ -629,18 +629,61 @@ function printDocument(){
   html.push('<div class="row two">'+cell(18,'วันที่สอบสวน','Investigation Date',s.investigationDate)+cell(19,'เวลา','Investigation Time',s.investigationTime)+'</div>');
   html.push('<div class="section"><div class="vertical">ข้อเสนอแนะ / Recommendation</div><div class="section-content"><div class="section-title">19. ความคิดเห็น หรือข้อเสนอแนะจากผู้จัดการโครงการ / Recommendation or Suggestion from Site Manager</div><div class="desc-lines recommend"><i>'+safe(s.managerRecommendation)+'</i><i></i></div></div></div>');
   html.push('<div class="page-no">Page 2 of report　·　'+safe(r.reportNo)+'</div></section></body></html>');
-  const w=window.open('','_blank');
-  if(!w){Swal.fire({icon:'warning',title:'เบราว์เซอร์บล็อกหน้าต่างพิมพ์',text:'กรุณาอนุญาต Pop-up สำหรับเว็บไซต์นี้แล้วลองอีกครั้ง'});return;}
-  w.document.open();w.document.write(html.join(''));w.document.close();
+  let target=null,frame=null;
+  try{target=window.open('','_blank');}catch(error){target=null;}
+  if(!target){
+    frame=document.createElement('iframe');
+    frame.setAttribute('aria-hidden','true');
+    frame.style.cssText='position:fixed;right:0;bottom:0;width:1px;height:1px;border:0;opacity:0;pointer-events:none;background:#fff';
+    document.body.appendChild(frame);
+    target=frame.contentWindow;
+  }
+  if(!target){
+    if(frame)frame.remove();
+    Swal.fire({icon:'error',title:'เปิดหน้าพิมพ์ไม่สำเร็จ',text:'เบราว์เซอร์ไม่อนุญาตหน้าต่างพิมพ์ กรุณาอนุญาต Pop-up แล้วลองอีกครั้ง'});
+    return;
+  }
+  try{
+    target.document.open();
+    target.document.write(html.join(''));
+    target.document.close();
+  }catch(error){
+    if(frame)frame.remove();
+    Swal.fire({icon:'error',title:'สร้างเอกสาร PDF ไม่สำเร็จ',text:String(error&&error.message||error)});
+    return;
+  }
   let started=false;
-  const ready=async()=>{if(started)return;started=true;await Promise.all(Array.from(w.document.images).map(img=>img.decode().catch(()=>{})));if(w.document.fonts?.ready)await w.document.fonts.ready;w.setTimeout(()=>{w.focus();w.print();},250);};
-  w.addEventListener('load',()=>ready().catch(()=>w.print()),{once:true});
-  w.setTimeout(()=>{if(w.document.readyState==='complete')ready().catch(()=>w.print());},1200);
+  const doPrint=async()=>{
+    if(started)return;
+    started=true;
+    try{
+      const images=Array.from(target.document.images||[]);
+      await Promise.race([
+        Promise.all(images.map(img=>img.decode().catch(()=>{}))),
+        new Promise(resolve=>setTimeout(resolve,6000))
+      ]);
+      if(target.document.fonts&&target.document.fonts.ready){
+        await Promise.race([target.document.fonts.ready,new Promise(resolve=>setTimeout(resolve,2000))]);
+      }
+      target.focus();
+      target.print();
+      if(frame){
+        const cleanup=()=>setTimeout(()=>frame&&frame.remove(),1000);
+        target.addEventListener('afterprint',cleanup,{once:true});
+        setTimeout(cleanup,60000);
+      }
+    }catch(error){
+      if(frame)frame.remove();
+      Swal.fire({icon:'error',title:'เปิดหน้าพิมพ์ไม่สำเร็จ',text:String(error&&error.message||error)});
+    }
+  };
+  target.addEventListener('load',()=>doPrint(),{once:true});
+  setTimeout(()=>doPrint(),1200);
 }
 $('logoutBtn').addEventListener('click',async()=>{const result=await Swal.fire({icon:'question',title:'ออกจากระบบ?',showCancelButton:true,confirmButtonText:'ออกจากระบบ',cancelButtonText:'ยกเลิก',confirmButtonColor:'#17634d'});if(!result.isConfirmed)return;try{await api('/api/logout',{method:'POST'});}catch{}location.href='/dashboard';});
 $('closeDetail').addEventListener('click',()=>{$('detailBackdrop').classList.remove('open');document.body.style.overflow='';currentReport=null;});$('detailBackdrop').addEventListener('click',e=>{if(e.target===$('detailBackdrop'))$('closeDetail').click();});
 $('saveBtn').addEventListener('click',async()=>{if(!currentReport)return;const btn=$('saveBtn');btn.disabled=true;try{await api('/api/admin/reports/'+encodeURIComponent(currentReport.id),{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({staff:collectStaff(),status:document.getElementById('statusSelect')?.value||currentReport.status})});await Swal.fire({icon:'success',title:'บันทึกข้อมูลเรียบร้อย',confirmButtonColor:'#17634d'});const d=await api('/api/admin/reports/'+encodeURIComponent(currentReport.id));currentReport=d.report;renderDetail();loadReports();}catch(e){Swal.fire({icon:'error',title:'บันทึกไม่สำเร็จ',text:e.message,confirmButtonColor:'#17634d'});}finally{btn.disabled=false;}});
-$('printBtn').addEventListener('click',printDocument);document.querySelectorAll('.tab').forEach(tab=>tab.addEventListener('click',()=>{currentStatus=tab.dataset.status;document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t===tab));loadReports();}));$('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(loadReports,280);});
+$('printBtn').addEventListener('click',()=>{try{printDocument();}catch(error){Swal.fire({icon:'error',title:'เกิดข้อผิดพลาดขณะสร้าง PDF',text:String(error&&error.message||error)});}});document.querySelectorAll('.tab').forEach(tab=>tab.addEventListener('click',()=>{currentStatus=tab.dataset.status;document.querySelectorAll('.tab').forEach(t=>t.classList.toggle('active',t===tab));loadReports();}));$('search').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(loadReports,280);});
 loadReports();
 </script></body></html>`;
 }
