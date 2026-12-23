@@ -37,6 +37,11 @@ For a new environment, create the secrets with `npx wrangler secret put ADMIN_PA
 - Photos are stored in a private R2 bucket and only delivered to authenticated staff.
 - Staff-only data (items 16–19) is stored separately from public report fields.
 
+## Report deletion
+
+- Staff can permanently delete a report from its detail dialog. The action requires an explicit confirmation and deletes its D1 report, attachment metadata, audit rows, and R2 photo objects.
+- Deletion is irreversible. If an R2 cleanup request fails after the database deletion, the API reports the number of photo objects needing cleanup.
+
 ## Form and print
 
 The public form follows FM-SHE-FO-13 items 1–15. Items 16–19 are editable only from the staff dashboard. Staff can print a FM-SHE-FO-13-style Letter-size incident report. All attached photos (up to 10, within the 12 MB total upload limit) are grouped together at the top of page 2; investigation content continues below or onto following pages when required.
