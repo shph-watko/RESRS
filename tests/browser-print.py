@@ -32,8 +32,8 @@ with sync_playwright() as p:
     browser = p.chromium.launch(executable_path='/usr/bin/chromium', headless=True, args=['--no-sandbox'])
     context = browser.new_context(accept_downloads=True)
     page = context.new_page()
-    page.route('https://cdnjs.cloudflare.com/**', lambda route: route.abort())
-    page.route('https://cdn.jsdelivr.net/**', lambda route: route.abort())
+    context.route('https://cdnjs.cloudflare.com/**', lambda route: route.abort())
+    context.route('https://cdn.jsdelivr.net/**', lambda route: route.abort())
     def handle(route):
         url=route.request.url
         if '/api/admin/reports?' in url:
@@ -47,7 +47,7 @@ with sync_playwright() as p:
             route.fulfill(status=200, content_type='image/png', body=pixel)
         else:
             route.fulfill(status=404, content_type='application/json', body='{}')
-    page.route('https://resrs.mywebapp.website/api/**', handle)
+    context.route('https://resrs.mywebapp.website/api/**', handle)
     page.set_content(html, wait_until='domcontentloaded')
     page.wait_for_selector('#reportRows tr[data-id]')
     page.locator(f'#reportRows tr[data-id="{report_id}"]').click()
