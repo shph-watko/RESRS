@@ -6,7 +6,7 @@ import worker from '../src/worker.js';
 
 const b64url = (value) => Buffer.from(value).toString('base64url');
 const salt = randomBytes(16);
-const passwordHash = `pbkdf2$150000$${b64url(salt)}$${b64url(pbkdf2Sync('1414', salt, 150000, 32, 'sha256'))}`;
+const passwordHash = `pbkdf2$100000$${b64url(salt)}$${b64url(pbkdf2Sync('1414', salt, 100000, 32, 'sha256'))}`;
 
 class FakeDB {
   constructor() {
