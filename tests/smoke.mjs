@@ -22,7 +22,6 @@ class FakeDB {
       bind(...values) { args = values; return this; },
       async first() {
         if (/SELECT 1 AS ok/.test(sql)) return { ok: 1 };
-        if (/SELECT attempts FROM login_attempts/.test(sql)) return { attempts: db.loginAttempts.get(`${args[0]}:${args[1]}`) || 0 };
         if (/SELECT id FROM reports WHERE id = \?/.test(sql)) return db.reports.has(args[0]) ? { id: args[0] } : null;
         if (/SELECT object_key, content_type, filename FROM report_attachments/.test(sql)) return db.attachments.get(args[0]) || null;
         if (/SELECT id, report_no, status, payload, staff_data, created_at, updated_at FROM reports WHERE id = \?/.test(sql)) return db.reports.get(args[0]) || null;
@@ -125,6 +124,10 @@ match(loginPage.body, /เข้าสู่ระบบเจ้าหน้า
 writeFileSync(new URL('./login-page.html', import.meta.url), loginPage.body);
 const invalidLogin = await request('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'wrong' }) });
 eq(invalidLogin.response.status, 401);
+for (let attempt = 0; attempt < 8; attempt++) {
+  const repeatedInvalidLogin = await request('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'wrong' }) });
+  eq(repeatedInvalidLogin.response.status, 401, 'Wrong passwords remain retryable without a lockout');
+}
 const login = await request('/api/login', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: '1414', remember: false }) });
 eq(login.response.status, 200);
 match(login.response.headers.get('Set-Cookie') || '', /HttpOnly/);
