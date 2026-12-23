@@ -60,10 +60,10 @@ with sync_playwright() as p:
     pages=popup.locator('.sheet').count()
     assert pages == 2, f'Expected 2 print pages for three sample photos, got {pages}'
     popup.wait_for_function("Array.from(document.images).every(img => img.complete && img.naturalWidth > 0)")
-    assert popup.locator('.page').nth(0).locator('img').count() == 0, 'Photos must not appear on page 1'
-    assert popup.locator('.page').nth(1).locator('.photo img').count() == 3, 'All three attached photos must appear on page 2'
-    assert popup.locator('.page').nth(1).locator('figcaption').count() == 3, 'Each photo must have a caption'
+    assert popup.locator('.sheet').nth(0).locator('.photo img').count() == 0, 'Photos must not appear on page 1'
+    assert popup.locator('.sheet').nth(1).locator('.photo img').count() == 3, 'All three attached photos must appear on page 2'
+    assert popup.locator('.sheet').nth(1).locator('figcaption').count() == 3, 'Each photo must have a caption'
     pdf_path=str(Path(__file__).with_name('print-preview.pdf'))
     popup.pdf(path=pdf_path, format='Letter', print_background=True, prefer_css_page_size=True)
-    print(json.dumps({'ok':True,'print_pages':pages,'pdf':pdf_path,'page_1_text':popup.locator('.page').nth(0).inner_text()[:180], 'page_2_text':popup.locator('.page').nth(1).inner_text()[:180], 'page_2_photos':popup.locator('.sheet').nth(1).locator('.photo').count()},ensure_ascii=False,indent=2))
+    print(json.dumps({'ok':True,'print_pages':pages,'pdf':pdf_path,'page_1_text':popup.locator('.sheet').nth(0).inner_text()[:180], 'page_2_text':popup.locator('.sheet').nth(1).inner_text()[:180], 'page_2_photos':popup.locator('.sheet').nth(1).locator('.photo').count()},ensure_ascii=False,indent=2))
     browser.close()
