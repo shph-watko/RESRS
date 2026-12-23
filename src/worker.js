@@ -3,7 +3,6 @@ const COOKIE_NAME = "RESRS_SESSION";
 const REMEMBER_SECONDS = 60 * 60 * 24 * 30;
 const SESSION_SECONDS = 60 * 60 * 8;
 const LOGIN_WINDOW_SECONDS = 15 * 60;
-const MAX_LOGIN_ATTEMPTS = 5;
 const MAX_PHOTOS = 3;
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
 const encoder = new TextEncoder();
@@ -245,12 +244,6 @@ async function handleLogin(request, env) {
   const ipHash = base64Url(await hmac(ip, env.SESSION_SECRET));
   await env.DB.prepare("DELETE FROM login_attempts WHERE window_start < ?").bind(Math.floor(Date.now() / 1000) - 3600).run();
   const windowStart = Math.floor(Date.now() / (LOGIN_WINDOW_SECONDS * 1000)) * LOGIN_WINDOW_SECONDS;
-  const current = await env.DB.prepare(
-    "SELECT attempts FROM login_attempts WHERE ip_hash = ? AND window_start = ?"
-  ).bind(ipHash, windowStart).first();
-  if (current && current.attempts >= MAX_LOGIN_ATTEMPTS) {
-    return responseJson({ error: "มีการลองรหัสหลายครั้ง กรุณารอ 15 นาทีแล้วลองใหม่" }, 429, { "Retry-After": "900" });
-  }
   const valid = await verifyPassword(password, env.ADMIN_PASSWORD_HASH || "");
   if (!valid) {
     await env.DB.prepare(
