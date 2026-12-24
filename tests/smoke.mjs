@@ -178,7 +178,7 @@ match(dashboard.body, /id="filterFrom"/);
 match(dashboard.body, /id="filterType"/);
 match(dashboard.body, /id="prevPage"/);
 match(dashboard.body, /id="deleteBtn"/);
-match(dashboard.body, /Page 1 of 2/);
+match(dashboard.body, /Page 1 of report/);
 writeFileSync(new URL('./dashboard-page.html', import.meta.url), dashboard.body);
 for (const [name, html] of [['public', publicPage.body], ['login', loginPage.body], ['dashboard', dashboard.body]]) {
   const scripts = [...html.matchAll(/<script(?:\s[^>]*)?>([\s\S]*?)<\/script>/gi)].map(m => m[1]).filter(x => x.trim());
