@@ -208,7 +208,7 @@ const mp4 = Uint8Array.from([0,0,0,24,102,116,121,112,105,115,111,109,0,0,0,0]);
 form.append('photos', new File([mp4], 'evidence.mp4', { type: 'video/mp4' }));
 const created = await request('/api/reports', { method: 'POST', body: form });
 eq(created.response.status, 201, JSON.stringify(created.body));
-match(created.body.reportNo, /^RESRA-\\d{8}-/);
+match(created.body.reportNo, /^RESRA-\d{8}-/);
 eq(db.reports.size, 1);
 eq(bucket.size, 2);
 const id = created.body.id;
