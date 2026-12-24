@@ -31,6 +31,10 @@ class FakeDB {
           const row = [...db.reports.values()].find(item => item.report_no === args[0]);
           return row ? { report_no: row.report_no, status: row.status, created_at: row.created_at, updated_at: row.updated_at } : null;
         }
+        if (/SELECT id, report_no FROM reports WHERE id = \?/.test(sql)) {
+          const row = db.reports.get(args[0]);
+          return row ? { id: row.id, report_no: row.report_no } : null;
+        }
         if (/SELECT id FROM reports WHERE id = \?/.test(sql)) return db.reports.has(args[0]) ? { id: args[0] } : null;
         if (/SELECT object_key, content_type, filename FROM report_attachments/.test(sql)) return db.attachments.get(args[0]) || null;
         if (/SELECT id, report_no, status, payload, staff_data, created_at, updated_at FROM reports WHERE id = \?/.test(sql)) return db.reports.get(args[0]) || null;
