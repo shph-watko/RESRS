@@ -550,6 +550,64 @@ function publicSidebar(active = "report") {
   return '<aside class="public-sidebar"><div class="side-title">เมนูบริการ</div>'+items.map(([key,url,icon,label])=>'<a class="side-link '+(active===key?'active':'')+'" href="'+url+'"><i class="fa-solid '+icon+'"></i> '+label+'</a>').join('')+'<div class="side-help"><i class="fa-solid fa-shield-halved"></i><b>RESRA</b><small>Reignwood Safety Reporting</small></div></aside>';
 }
 
+function guidePage() {
+  return \`<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RESRA | วิธีใช้งาน</title><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css"><style>\${SHARED_CSS}</style></head><body>
+  <header class="topbar"><div class="topbar-inner"><div class="brand"><div class="brand-mark"><i class="fa-solid fa-shield-halved"></i></div><div><div class="brand-name">REIGNWOOD <span style="color:#a8d2be">RESRA</span></div><div class="brand-sub">Emergency &amp; Safety Reporting System</div></div></div><div class="top-meta"><i class="fa-solid fa-book-open"></i> คู่มือการใช้งานระบบ</div></div></header>
+  \${publicNavigation("guide")}
+  <main class="container public-layout">\${publicSidebar("guide")}<div class="public-main">
+    <div class="hero"><div><div class="eyebrow">Official user guide · FM-SHE-FO-13</div><h1>คู่มือการใช้งานระบบ RESRA</h1><p>แนวทางการแจ้งเหตุ การแนบหลักฐาน และการติดตามความคืบหน้าอย่างเป็นทางการ</p></div><div class="official-chip"><i class="fa-solid fa-book-open"></i> คู่มือสำหรับผู้ใช้งาน</div></div>
+    <section class="guide-intro"><div class="guide-icon"><i class="fa-solid fa-shield-halved"></i></div><div><h2>วัตถุประสงค์ของระบบ</h2><p>RESRA ใช้สำหรับแจ้งอุบัติเหตุ อุบัติการณ์ และเหตุการณ์เกือบเกิดอุบัติเหตุ เพื่อให้ข้อมูลเข้าสู่กระบวนการตรวจสอบ ประเมินสาเหตุ กำหนดมาตรการแก้ไขและป้องกัน และติดตามผลโดยเจ้าหน้าที่ผู้รับผิดชอบ</p></div></section>
+    <div class="guide-section-title"><span>01</span><div><h2>ขั้นตอนการแจ้งเหตุ</h2><p>กรอกข้อมูลตามลำดับเพื่อให้ตรวจสอบได้ครบถ้วน</p></div></div>
+    <div class="guide-steps">
+      <article><div class="guide-step-no">1</div><div><h3>ระบุข้อมูลทั่วไป</h3><p>เลือกประเภทบริษัท ระบุชื่อบริษัท โครงการ สถานที่เกิดเหตุ หน่วยงาน วันที่และเวลาที่เกิดเหตุให้ตรงกับข้อเท็จจริง</p><small>ควรตรวจสอบชื่อโครงการและจุดเกิดเหตุให้ชัดเจนก่อนส่ง</small></div></article>
+      <article><div class="guide-step-no">2</div><div><h3>จำแนกประเภทเหตุการณ์</h3><p>เลือกได้มากกว่าหนึ่งประเภท ได้แก่ การบาดเจ็บ/เจ็บป่วย ทรัพย์สินเสียหาย หรือเหตุการณ์เกือบเกิดอุบัติเหตุ จากนั้นกรอกรายละเอียดเฉพาะของประเภทที่เลือก</p></div></article>
+      <article><div class="guide-step-no">3</div><div><h3>บรรยายเหตุการณ์และการแก้ไขเบื้องต้น</h3><p>อธิบายลำดับเหตุการณ์ สิ่งที่เกิดขึ้น สภาพแวดล้อม และการควบคุมความเสี่ยงที่ดำเนินการแล้ว โดยใช้ข้อความชัดเจนและตรวจสอบได้</p></div></article>
+      <article><div class="guide-step-no">4</div><div><h3>แนบภาพหรือวิดีโอหลักฐาน</h3><p>เลือกไฟล์ที่ช่วยให้เข้าใจสถานที่ สภาพความเสียหาย หรือเหตุการณ์ หลีกเลี่ยงไฟล์ซ้ำ และตรวจสอบว่าไฟล์ไม่เสียหายก่อนส่ง</p><small>ภาพ JPG/PNG/WEBP ไม่เกิน 5 MB ต่อไฟล์ · วิดีโอ MP4/WEBM/MOV ไม่เกิน 20 MB ต่อไฟล์ · รวมไม่เกิน 10 ไฟล์และ 50 MB</small></div></article>
+      <article><div class="guide-step-no">5</div><div><h3>ตรวจทานและส่งรายงาน</h3><p>ตรวจข้อมูลที่จำเป็น โดยเฉพาะผู้รายงาน วันที่ และรายละเอียดเหตุการณ์ จากนั้นกด “ส่งรายงานเหตุการณ์” และจดเลขที่รายงานที่ระบบแสดงไว้</p></div></article>
+      <article><div class="guide-step-no">6</div><div><h3>ติดตามสถานะ</h3><p>เปิดเมนู “ติดตามสถานะ” และกรอกเลขที่รายงานเพื่อดูว่าระบบได้รับรายงานแล้ว อยู่ระหว่างตรวจสอบ หรือปิดรายงานแล้ว</p></div></article>
+    </div>
+    <div class="guide-section-title"><span>02</span><div><h2>ความหมายของสถานะรายงาน</h2><p>สถานะจะแสดงตามการดำเนินงานของเจ้าหน้าที่ผู้รับผิดชอบ</p></div></div>
+    <div class="guide-status-grid"><div><b class="status status-new">รายการใหม่</b><h3>ได้รับรายงานแล้ว</h3><p>ระบบบันทึกข้อมูลสำเร็จและรอเจ้าหน้าที่รับเรื่อง</p></div><div><b class="status status-reviewing">กำลังดำเนินการ</b><h3>อยู่ระหว่างตรวจสอบ</h3><p>เจ้าหน้าที่กำลังตรวจสอบข้อเท็จจริง สาเหตุ หรือมาตรการที่เกี่ยวข้อง</p></div><div><b class="status status-closed">ปิดรายงานแล้ว</b><h3>ปิดรายงานแล้ว</h3><p>เจ้าหน้าที่บันทึกผลและปิดรายงานในระบบแล้ว</p></div></div>
+    <div class="guide-section-title"><span>03</span><div><h2>ข้อแนะนำในการให้ข้อมูล</h2><p>ช่วยให้เจ้าหน้าที่ตรวจสอบและดำเนินการได้รวดเร็วขึ้น</p></div></div>
+    <section class="guide-principles"><div><i class="fa-solid fa-clipboard-check"></i><b>ให้ข้อเท็จจริงครบถ้วน</b><p>ระบุวัน เวลา สถานที่ ผู้เกี่ยวข้อง และสิ่งที่พบเห็นตามจริง ไม่คาดเดาสาเหตุหากยังไม่มีข้อมูลยืนยัน</p></div><div><i class="fa-solid fa-camera"></i><b>แนบหลักฐานที่เกี่ยวข้อง</b><p>เลือกภาพ/วิดีโอที่ชัดเจนและเกี่ยวข้องโดยตรง ไม่ตัดต่อจนทำให้ข้อเท็จจริงเปลี่ยนแปลง</p></div><div><i class="fa-solid fa-key"></i><b>เก็บเลขที่รายงานไว้</b><p>ใช้เลขที่รายงานเมื่อต้องการติดตามสถานะหรือสอบถามเจ้าหน้าที่</p></div></section>
+    <div class="guide-callout"><i class="fa-solid fa-circle-info"></i><div><b>ข้อควรทราบด้านความปลอดภัย</b><p>หากพบเหตุที่มีอันตรายเร่งด่วน ให้ดำเนินการตามแผนฉุกเฉินและแจ้งผู้บังคับบัญชาหรือเจ้าหน้าที่ความปลอดภัยทันที ไม่ควรรอการส่งแบบฟอร์มออนไลน์</p></div></div>
+    <div class="guide-actions"><a class="btn btn-primary" href="/"><i class="fa-solid fa-file-circle-plus"></i> เริ่มแจ้งเหตุ</a><a class="btn btn-light" href="/track"><i class="fa-solid fa-magnifying-glass-chart"></i> ติดตามสถานะรายงาน</a></div>
+  </div></main></body></html>\`;
+}
+function trackPage() {
+  return \`<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RESRA | ติดตามสถานะ</title><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css"><style>\${SHARED_CSS}</style></head><body>
+  <header class="topbar"><div class="topbar-inner"><div class="brand"><div class="brand-mark"><i class="fa-solid fa-shield-halved"></i></div><div><div class="brand-name">REIGNWOOD <span style="color:#a8d2be">RESRA</span></div><div class="brand-sub">Emergency &amp; Safety Reporting System</div></div></div><div class="top-meta"><i class="fa-solid fa-magnifying-glass-chart"></i> Report Tracking</div></div></header>
+  \${publicNavigation("track")}
+  <main class="container public-layout">\${publicSidebar("track")}<div class="public-main">
+    <div class="hero"><div><div class="eyebrow">Report status inquiry</div><h1>ติดตามสถานะรายงาน</h1><p>ตรวจสอบความคืบหน้าด้วยเลขที่รายงานที่ได้รับหลังส่งแบบฟอร์ม</p></div><div class="official-chip"><i class="fa-solid fa-magnifying-glass-chart"></i> Report Tracking</div></div>
+    <section class="card"><div class="card-head"><span class="step">01</span><h2>ค้นหารายงาน <span class="en">Find your report</span></h2></div><div class="card-body"><form id="trackForm" class="track-form"><div class="field wide"><label for="reportNo">เลขที่รายงาน / Report Number</label><input id="reportNo" class="control" required maxlength="40" placeholder="ตัวอย่าง RESRA-20261224-ABC123"></div><button class="btn btn-primary" type="submit"><i class="fa-solid fa-magnifying-glass"></i> ตรวจสอบสถานะ</button></form><div id="trackResult" aria-live="polite"></div></div></section>
+    <div class="guide-callout"><i class="fa-solid fa-shield-halved"></i><div><b>การรักษาความเป็นส่วนตัว</b><p>ระบบจะแสดงเฉพาะสถานะและวันเวลาของรายงาน ไม่เปิดเผยชื่อผู้แจ้ง รายละเอียดเหตุการณ์ หรือไฟล์หลักฐานแก่บุคคลทั่วไป</p></div></div>
+  </div></main>
+  <script>
+  const form=document.getElementById('trackForm'),input=document.getElementById('reportNo'),result=document.getElementById('trackResult');
+  const safeText=value=>String(value||'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+  form.addEventListener('submit',async e=>{
+    e.preventDefault();const no=input.value.trim().toUpperCase();if(!no)return;
+    result.innerHTML='<p class="track-loading"><i class="fa-solid fa-spinner fa-spin"></i> กำลังตรวจสอบ...</p>';
+    try{
+      const response=await fetch('/api/track?reportNo='+encodeURIComponent(no));const data=await response.json();
+      if(!response.ok)throw new Error(data.error||'ไม่พบรายงาน');
+      const stages=[['new','ได้รับรายงานแล้ว'],['reviewing','อยู่ระหว่างตรวจสอบ'],['closed','ปิดรายงานแล้ว']];
+      const current=stages.findIndex(stage=>stage[0]===data.status);
+      result.innerHTML='<section class="track-card"><div class="track-card-head"><div><small>เลขที่รายงาน</small><h3>'+safeText(data.reportNo)+'</h3></div><span class="status '+(data.status==='closed'?'status-closed':data.status==='reviewing'?'status-reviewing':'status-new')+'">'+safeText(data.statusLabel)+'</span></div><div class="track-timeline">'+stages.map((stage,index)=>'<div class="track-stage '+(index<=current?'done':'')+'"><span class="track-dot">'+(index<current?'✓':index+1)+'</span><b>'+stage[1]+'</b><small>'+(index===0?'ระบบรับรายงาน':index===1?'เจ้าหน้าที่ตรวจสอบ':'ดำเนินการเสร็จสิ้น')+'</small></div>').join('')+'</div><div class="track-dates"><span>วันที่รับแจ้ง: <b>'+safeText(data.createdAt.slice(0,10))+'</b></span><span>ปรับปรุงล่าสุด: <b>'+safeText(data.updatedAt.slice(0,10))+'</b></span></div></section>';
+    }catch(error){result.innerHTML='<div class="track-error"><i class="fa-solid fa-circle-exclamation"></i> '+safeText(error.message)+'</div>';}
+  });
+  </script></body></html>\`;
+}
+async function handleTrackReport(request, env) {
+  const reportNo = cleanString(new URL(request.url).searchParams.get("reportNo"), 40).toUpperCase();
+  if (!/^RESRA-\\d{8}-[A-F0-9]{6}$/.test(reportNo)) return responseJson({ error: "กรุณาตรวจสอบรูปแบบเลขที่รายงาน" }, 400);
+  const row = await env.DB.prepare("SELECT report_no, status, created_at, updated_at FROM reports WHERE report_no = ?").bind(reportNo).first();
+  if (!row) return responseJson({ error: "ไม่พบเลขที่รายงานนี้ กรุณาตรวจสอบเลขที่อีกครั้ง" }, 404);
+  const labels = { new: "ได้รับรายงานแล้ว", reviewing: "อยู่ระหว่างตรวจสอบ", closed: "ปิดรายงานแล้ว" };
+  return responseJson({ reportNo: row.report_no, status: row.status, statusLabel: labels[row.status] || "อยู่ระหว่างดำเนินการ", createdAt: row.created_at, updatedAt: row.updated_at });
+}
+
 function publicPage() {
   return `<!doctype html><html lang="th"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>RESRA | แจ้งรายงานอุบัติเหตุ</title><link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.7.2/css/all.min.css"><script src="https://cdn.jsdelivr.net/npm/sweetalert2@11.22.0"></script><style>${SHARED_CSS}</style></head><body>
 <header class="topbar"><div class="topbar-inner"><div class="brand"><div class="brand-mark"><i class="fa-solid fa-shield-halved"></i></div><div><div class="brand-name">REIGNWOOD <span style="color:#a8d2be">RESRA</span></div><div class="brand-sub">Emergency &amp; Safety Reporting System</div></div></div><div class="top-meta"><i class="fa-solid fa-lock"></i> ระบบรับแจ้งเหตุและความปลอดภัย</div></div></header>
