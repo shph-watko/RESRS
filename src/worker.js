@@ -603,7 +603,7 @@ function trackPage() {
 }
 async function handleTrackReport(request, env) {
   const reportNo = cleanString(new URL(request.url).searchParams.get("reportNo"), 40).toUpperCase();
-  if (!/^RESRA-\\d{8}-[A-F0-9]{6}$/.test(reportNo)) return responseJson({ error: "กรุณาตรวจสอบรูปแบบเลขที่รายงาน" }, 400);
+  if (!/^RESRA-\d{8}-[A-F0-9]{6}$/.test(reportNo)) return responseJson({ error: "กรุณาตรวจสอบรูปแบบเลขที่รายงาน" }, 400);
   const row = await env.DB.prepare("SELECT report_no, status, created_at, updated_at FROM reports WHERE report_no = ?").bind(reportNo).first();
   if (!row) return responseJson({ error: "ไม่พบเลขที่รายงานนี้ กรุณาตรวจสอบเลขที่อีกครั้ง" }, 404);
   const labels = { new: "ได้รับรายงานแล้ว", reviewing: "อยู่ระหว่างตรวจสอบ", closed: "ปิดรายงานแล้ว" };
