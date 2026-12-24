@@ -27,7 +27,7 @@ class FakeDB {
           return passwordHash ? { password_hash: passwordHash } : null;
         }
         if (/SELECT 1 AS ok/.test(sql)) return { ok: 1 };
-        if (/SELECT report_no, status, created_at, updated_at FROM reports WHERE report_no = \\?/.test(sql)) {
+        if (/SELECT report_no, status, created_at, updated_at FROM reports WHERE report_no = \?/.test(sql)) {
           const row = [...db.reports.values()].find(item => item.report_no === args[0]);
           return row ? { report_no: row.report_no, status: row.status, created_at: row.created_at, updated_at: row.updated_at } : null;
         }
@@ -50,7 +50,7 @@ class FakeDB {
         if (/SELECT id, report_no, status, payload, staff_data, created_at, updated_at FROM reports/.test(sql)) {
           return { results: [...db.reports.values()].sort((a, b) => b.created_at.localeCompare(a.created_at)).slice(0, 100) };
         }
-        if (/SELECT object_key FROM report_attachments WHERE report_id = \\?/.test(sql)) {
+        if (/SELECT object_key FROM report_attachments WHERE report_id = \?/.test(sql)) {
           return { results: [...db.attachments.values()].filter(a => a.report_id === args[0]).map(a => ({ object_key: a.object_key })) };
         }
         if (/SELECT id, filename, content_type, size_bytes FROM report_attachments/.test(sql)) {
@@ -59,13 +59,13 @@ class FakeDB {
         return { results: [] };
       },
       async run() {
-        if (/DELETE FROM report_attachments WHERE report_id = \\?/.test(sql)) {
+        if (/DELETE FROM report_attachments WHERE report_id = \?/.test(sql)) {
           for (const [id, attachment] of db.attachments) if (attachment.report_id === args[0]) db.attachments.delete(id);
         }
-        if (/DELETE FROM report_audit WHERE report_id = \\?/.test(sql)) {
+        if (/DELETE FROM report_audit WHERE report_id = \?/.test(sql)) {
           db.audits = db.audits.filter(audit => audit.report_id !== args[0]);
         }
-        if (/DELETE FROM reports WHERE id = \\?/.test(sql)) {
+        if (/DELETE FROM reports WHERE id = \?/.test(sql)) {
           db.reports.delete(args[0]);
         }
         if (/DELETE FROM login_attempts WHERE window_start/.test(sql)) {
