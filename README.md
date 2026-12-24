@@ -37,6 +37,13 @@ For a new environment, create the secrets with `npx wrangler secret put ADMIN_PA
 - Photos are stored in a private R2 bucket and only delivered to authenticated staff.
 - Staff-only data (items 16–19) is stored separately from public report fields.
 
+## Public user guide and tracking
+
+- The public site includes a formal step-by-step guide at `/guide` and privacy-limited report tracking at `/track`.
+- Public tracking uses the report number and returns only the report number, status, and timestamps. It does not disclose reporter identity, incident descriptions, staff notes, or evidence.
+- Item 11 accepts up to 10 image/video attachments: JPG, PNG, WEBP, MP4, WEBM, and MOV. Images are limited to 5 MB each, videos to 20 MB each, and all files together to 50 MB.
+- The staff dashboard includes monthly report trends, incident-category analytics, status tabs, search across report number/project/company/location/department/reporter/description, date and incident-type filters, and paginated results.
+
 ## Report deletion
 
 - Staff can permanently delete a report from its detail dialog. The action requires an explicit confirmation and deletes its D1 report, attachment metadata, audit rows, and R2 photo objects.
@@ -49,5 +56,5 @@ The public form follows FM-SHE-FO-13 items 1–15. Items 16–19 are editable on
 ## Tests
 
 - `npm run check` validates Worker syntax.
-- `npm test` runs Worker smoke tests against isolated D1/R2 fakes, including D1-backed staff authentication and the 10-photo upload limit.
+- `npm test` runs Worker smoke tests against isolated D1/R2 fakes, including D1-backed staff authentication and the 10-file image/video upload limit.
 - `npm run test:print` checks the Letter-size FM-SHE-FO-13 print layout and verifies that all three test photos appear together on page 2. Python Playwright and Chromium must be installed in the environment.
