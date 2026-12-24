@@ -153,7 +153,7 @@ match(guidePage.body, /ขั้นตอนการแจ้งเหตุ/);
 const trackingPage = await request('/track');
 eq(trackingPage.response.status, 200);
 match(trackingPage.body, /ติดตามสถานะรายงาน/);
-match(publicPage.body, /สูงสุด 10 รูป/);
+match(publicPage.body, /สูงสุด 10 ไฟล์/);
 match(publicPage.body, /photos.length>10/);
 writeFileSync(new URL('./public-page.html', import.meta.url), publicPage.body);
 const loginPage = await request('/dashboard');
