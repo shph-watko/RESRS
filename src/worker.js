@@ -3,8 +3,10 @@ const COOKIE_NAME = "RESRS_SESSION";
 const REMEMBER_SECONDS = 60 * 60 * 24 * 30;
 const SESSION_SECONDS = 60 * 60 * 8;
 const LOGIN_WINDOW_SECONDS = 15 * 60;
-const MAX_PHOTOS = 10;
+const MAX_PHOTOS = 10; // maximum total attachments
 const MAX_PHOTO_BYTES = 5 * 1024 * 1024;
+const MAX_VIDEO_BYTES = 20 * 1024 * 1024;
+const MAX_ATTACHMENT_BYTES = 50 * 1024 * 1024;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -263,7 +265,7 @@ async function handleLogin(request, env) {
 async function handleCreateReport(request, env) {
   if (!sameOrigin(request)) return responseJson({ error: "คำขอไม่ถูกต้อง" }, 403);
   const length = Number(request.headers.get("Content-Length") || "0");
-  if (length > 18 * 1024 * 1024) return responseJson({ error: "ไฟล์แนบมีขนาดใหญ่เกินไป" }, 413);
+  if (length > 55 * 1024 * 1024) return responseJson({ error: "ไฟล์แนบมีขนาดใหญ่เกินไป (สูงสุด 50 MB รวมข้อมูลแบบฟอร์ม)" }, 413);
   let form;
   try { form = await request.formData(); }
   catch { return responseJson({ error: "ไม่สามารถอ่านข้อมูลแบบฟอร์มได้" }, 400); }
@@ -277,23 +279,27 @@ async function handleCreateReport(request, env) {
   catch (error) { return responseJson({ error: errorMessage(error) }, 400); }
 
   const files = form.getAll("photos").filter(file => file && typeof file.arrayBuffer === "function" && file.size > 0);
-  if (files.length > MAX_PHOTOS) return responseJson({ error: `แนบรูปภาพได้ไม่เกิน ${MAX_PHOTOS} รูป` }, 400);
-  const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp"]);
+  if (files.length > MAX_PHOTOS) return responseJson({ error: `แนบภาพ/วิดีโอได้ไม่เกิน ${MAX_PHOTOS} ไฟล์` }, 400);
+  const allowedTypes = new Set(["image/jpeg", "image/png", "image/webp", "video/mp4", "video/webm", "video/quicktime"]);
   let totalBytes = 0;
   const fileBuffers = [];
   for (const file of files) {
     totalBytes += file.size;
-    if (!allowedTypes.has(file.type)) return responseJson({ error: "รองรับเฉพาะไฟล์ JPG, PNG และ WEBP" }, 400);
-    if (file.size > MAX_PHOTO_BYTES) return responseJson({ error: "รูปภาพแต่ละไฟล์ต้องมีขนาดไม่เกิน 5 MB" }, 400);
+    if (!allowedTypes.has(file.type)) return responseJson({ error: "รองรับภาพ JPG, PNG, WEBP และวิดีโอ MP4, WEBM, MOV เท่านั้น" }, 400);
+    const isVideo = file.type.startsWith("video/");
+    if (isVideo && file.size > MAX_VIDEO_BYTES) return responseJson({ error: "วิดีโอแต่ละไฟล์ต้องมีขนาดไม่เกิน 20 MB" }, 400);
+    if (!isVideo && file.size > MAX_PHOTO_BYTES) return responseJson({ error: "รูปภาพแต่ละไฟล์ต้องมีขนาดไม่เกิน 5 MB" }, 400);
     const buffer = await file.arrayBuffer();
     const bytes = new Uint8Array(buffer);
     const jpeg = file.type === "image/jpeg" && bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff;
     const png = file.type === "image/png" && bytes.length >= 8 && [137,80,78,71,13,10,26,10].every((value, index) => bytes[index] === value);
     const webp = file.type === "image/webp" && bytes.length >= 12 && String.fromCharCode(...bytes.slice(0,4)) === "RIFF" && String.fromCharCode(...bytes.slice(8,12)) === "WEBP";
-    if (!jpeg && !png && !webp) return responseJson({ error: "เนื้อหาไฟล์ไม่ตรงกับประเภทภาพที่รองรับ" }, 400);
+    const mp4 = (file.type === "video/mp4" || file.type === "video/quicktime") && bytes.length >= 12 && String.fromCharCode(...bytes.slice(4,8)) === "ftyp";
+    const webm = file.type === "video/webm" && bytes.length >= 4 && [0x1a,0x45,0xdf,0xa3].every((value,index)=>bytes[index]===value);
+    if (!jpeg && !png && !webp && !mp4 && !webm) return responseJson({ error: "เนื้อหาไฟล์ไม่ตรงกับประเภทภาพหรือวิดีโอที่รองรับ" }, 400);
     fileBuffers.push(buffer);
   }
-  if (totalBytes > 12 * 1024 * 1024) return responseJson({ error: "ขนาดรูปภาพรวมต้องไม่เกิน 12 MB" }, 400);
+  if (totalBytes > MAX_ATTACHMENT_BYTES) return responseJson({ error: "ขนาดภาพและวิดีโอรวมต้องไม่เกิน 50 MB" }, 400);
 
   const id = crypto.randomUUID();
   const now = new Date().toISOString();
@@ -303,7 +309,11 @@ async function handleCreateReport(request, env) {
   try {
     for (let index = 0; index < files.length; index++) {
       const file = files[index];
-      const extension = file.type === "image/jpeg" ? "jpg" : file.type === "image/png" ? "png" : "webp";
+      const extension = file.type === "image/jpeg" ? "jpg"
+        : file.type === "image/png" ? "png"
+        : file.type === "image/webp" ? "webp"
+        : file.type === "video/mp4" ? "mp4"
+        : file.type === "video/webm" ? "webm" : "mov";
       const objectKey = `reports/${id}/${crypto.randomUUID()}.${extension}`;
       await env.UPLOADS.put(objectKey, fileBuffers[index], {
         httpMetadata: { contentType: file.type, cacheControl: "private, no-store" },
@@ -313,7 +323,7 @@ async function handleCreateReport(request, env) {
         id: crypto.randomUUID(),
         reportId: id,
         objectKey,
-        filename: cleanString(file.name, 160) || `photo.${extension}`,
+        filename: cleanString(file.name, 160) || `attachment.${extension}`,
         contentType: file.type,
         sizeBytes: file.size
       });
@@ -342,6 +352,9 @@ async function handleListReports(request, env) {
   const url = new URL(request.url);
   const status = url.searchParams.get("status") || "all";
   const query = cleanString(url.searchParams.get("q"), 100);
+  const from = cleanString(url.searchParams.get("from"), 10);
+  const to = cleanString(url.searchParams.get("to"), 10);
+  const type = cleanString(url.searchParams.get("type"), 20);
   const requestedLimit = Number(url.searchParams.get("limit") || 50);
   const requestedOffset = Number(url.searchParams.get("offset") || 0);
   const limit = Math.max(1, Math.min(100, Number.isFinite(requestedLimit) ? Math.floor(requestedLimit) : 50));
@@ -350,18 +363,32 @@ async function handleListReports(request, env) {
   const params = [];
   if (["new", "reviewing", "closed"].includes(status)) { clauses.push("status = ?"); params.push(status); }
   if (query) {
-    clauses.push("(report_no LIKE ? OR json_extract(payload, '$.projectName') LIKE ? OR json_extract(payload, '$.companyName') LIKE ? OR json_extract(payload, '$.reportedBy') LIKE ?)");
-    const like = `%${query}%`;
-    params.push(like, like, like, like);
+    clauses.push("(report_no LIKE ? OR json_extract(payload, '$.projectName') LIKE ? OR json_extract(payload, '$.companyName') LIKE ? OR json_extract(payload, '$.reportedBy') LIKE ? OR json_extract(payload, '$.location') LIKE ? OR json_extract(payload, '$.department') LIKE ? OR json_extract(payload, '$.description') LIKE ?)");
+    const like = \`%\${query}%\`;
+    params.push(like, like, like, like, like, like, like);
   }
-  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
+  if (isDate(from)) { clauses.push("json_extract(payload, '$.incidentDate') >= ?"); params.push(from); }
+  if (isDate(to)) { clauses.push("json_extract(payload, '$.incidentDate') <= ?"); params.push(to); }
+  if (["injury","property","nearmiss"].includes(type)) {
+    clauses.push("EXISTS (SELECT 1 FROM json_each(json_extract(payload, '$.classification')) WHERE value = ?)");
+    params.push(type);
+  }
+  const where = clauses.length ? \`WHERE \${clauses.join(" AND ")}\` : "";
   const rows = await env.DB.prepare(
-    `SELECT id, report_no, status, payload, staff_data, created_at, updated_at FROM reports ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`
+    \`SELECT id, report_no, status, payload, staff_data, created_at, updated_at FROM reports \${where} ORDER BY created_at DESC LIMIT ? OFFSET ?\`
   ).bind(...params, limit, offset).all();
-  const count = await env.DB.prepare(`SELECT COUNT(*) AS total FROM reports ${where}`).bind(...params).first();
+  const count = await env.DB.prepare(\`SELECT COUNT(*) AS total FROM reports \${where}\`).bind(...params).first();
   const summary = await env.DB.prepare(
     "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS new_count, SUM(CASE WHEN status = 'reviewing' THEN 1 ELSE 0 END) AS reviewing_count, SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) AS closed_count FROM reports"
   ).first();
+  const trendStart = new Date();
+  trendStart.setMonth(trendStart.getMonth() - 5, 1);
+  const trends = await env.DB.prepare(
+    "SELECT substr(created_at, 1, 7) AS month, COUNT(*) AS total, SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) AS closed_count FROM reports WHERE created_at >= ? GROUP BY substr(created_at, 1, 7) ORDER BY month ASC"
+  ).bind(trendStart.toISOString().slice(0,10)).all();
+  const categories = await env.DB.prepare(
+    "SELECT value AS category, COUNT(*) AS total FROM reports, json_each(json_extract(payload, '$.classification')) GROUP BY value"
+  ).all();
   return responseJson({
     reports: (rows.results || []).map(row => parseReportRow(row)),
     total: Number(count?.total || 0),
@@ -370,6 +397,10 @@ async function handleListReports(request, env) {
       new: Number(summary?.new_count || 0),
       reviewing: Number(summary?.reviewing_count || 0),
       closed: Number(summary?.closed_count || 0)
+    },
+    analytics: {
+      monthly: (trends.results || []).map(row => ({ month: row.month, total: Number(row.total || 0), closed: Number(row.closed_count || 0) })),
+      categories: (categories.results || []).map(row => ({ category: row.category, total: Number(row.total || 0) }))
     }
   });
 }
@@ -757,6 +788,9 @@ async function routeRequest(request, env) {
   const url = new URL(request.url);
   const path = url.pathname;
   if (request.method === "GET" && path === "/") return responseHtml(publicPage());
+  if (request.method === "GET" && path === "/guide") return responseHtml(guidePage());
+  if (request.method === "GET" && path === "/track") return responseHtml(trackPage());
+  if (request.method === "GET" && path === "/api/track") return handleTrackReport(request, env);
   if (request.method === "GET" && path === "/dashboard") {
     const session = await readSession(request, env);
     return responseHtml(session ? dashboardPage() : loginPage());
