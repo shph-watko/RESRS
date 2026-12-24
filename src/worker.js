@@ -364,7 +364,7 @@ async function handleListReports(request, env) {
   if (["new", "reviewing", "closed"].includes(status)) { clauses.push("status = ?"); params.push(status); }
   if (query) {
     clauses.push("(report_no LIKE ? OR json_extract(payload, '$.projectName') LIKE ? OR json_extract(payload, '$.companyName') LIKE ? OR json_extract(payload, '$.reportedBy') LIKE ? OR json_extract(payload, '$.location') LIKE ? OR json_extract(payload, '$.department') LIKE ? OR json_extract(payload, '$.description') LIKE ?)");
-    const like = \`%\${query}%\`;
+    const like = `%${query}%`;
     params.push(like, like, like, like, like, like, like);
   }
   if (isDate(from)) { clauses.push("json_extract(payload, '$.incidentDate') >= ?"); params.push(from); }
@@ -373,11 +373,11 @@ async function handleListReports(request, env) {
     clauses.push("EXISTS (SELECT 1 FROM json_each(json_extract(payload, '$.classification')) WHERE value = ?)");
     params.push(type);
   }
-  const where = clauses.length ? \`WHERE \${clauses.join(" AND ")}\` : "";
+  const where = clauses.length ? `WHERE ${clauses.join(" AND ")}` : "";
   const rows = await env.DB.prepare(
-    \`SELECT id, report_no, status, payload, staff_data, created_at, updated_at FROM reports \${where} ORDER BY created_at DESC LIMIT ? OFFSET ?\`
+    `SELECT id, report_no, status, payload, staff_data, created_at, updated_at FROM reports ${where} ORDER BY created_at DESC LIMIT ? OFFSET ?`
   ).bind(...params, limit, offset).all();
-  const count = await env.DB.prepare(\`SELECT COUNT(*) AS total FROM reports \${where}\`).bind(...params).first();
+  const count = await env.DB.prepare(`SELECT COUNT(*) AS total FROM reports ${where}`).bind(...params).first();
   const summary = await env.DB.prepare(
     "SELECT COUNT(*) AS total, SUM(CASE WHEN status = 'new' THEN 1 ELSE 0 END) AS new_count, SUM(CASE WHEN status = 'reviewing' THEN 1 ELSE 0 END) AS reviewing_count, SUM(CASE WHEN status = 'closed' THEN 1 ELSE 0 END) AS closed_count FROM reports"
   ).first();
